@@ -184,7 +184,7 @@ DEF_FUN_PCHAR_INT_INT_PCHAR(mov_writer_h265, const char* h265, int width, int he
 DEF_FUN_PCHAR_INT_INT_PCHAR(mov_writer_av1, const char* obu, int width, int height, const char* mp4);
 DEF_FUN_PCHAR_INT_INT_PCHAR(mov_writer_vp9, const char* vp9, int width, int height, const char* mp4);
 DEF_FUN_PCHAR_INT_PCHAR(mov_writer_audio, const char* audio, int type, const char* mp4);
-DEF_FUN_2PCHAR(fmp4_writer_test2, const char* mp4, const char* outmp4);
+DEF_FUN_PCHAR(fmp4_writer_test2, const char* mp4);
 DEF_FUN_PCHAR(mov_rtp_test, const char* mp4);
 
 DEF_FUN_PCHAR(mkv_reader_test, const char* mkv);

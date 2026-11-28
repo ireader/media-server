@@ -2,12 +2,18 @@
 #include "rtp-profile.h"
 #include "rtcp-header.h"
 #include "mpeg-ps.h"
+#include "avpkt2bs.h"
+#include "rtsp-demuxer.h"
+#include "flv-writer.h"
+#include "flv-muxer.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <assert.h>
 #include <inttypes.h>
 #include <stdint.h>
+
+#define RTSP_DEMUXER 1
 
 #if defined(_WIN32) || defined(_WIN64)
 #define strcasecmp _stricmp
@@ -26,9 +32,45 @@ struct rtp_payload_test_t
 	void* decoder;
 	ps_demuxer_t* ps;
 
+	struct rtsp_demuxer_t* demuxer;
+	struct avpkt2bs_t bs;
+	flv_muxer_t* flv;
+
 	size_t size;
 	uint8_t packet[64 * 1024];
 };
+
+
+static int on_flv_packet(void* flv, int type, const void* data, size_t bytes, uint32_t timestamp)
+{
+	return flv_writer_input(flv, type, data, bytes, timestamp);
+}
+
+static int rtsp_onpacket(void* param, struct avpacket_t* pkt)
+{
+	int r;
+	struct rtp_payload_test_t* ctx = (struct rtp_payload_test_t*)param;
+
+	static int64_t s_dts[8] = { 0 };
+	if (0 == s_dts[pkt->stream->stream])
+		s_dts[pkt->stream->stream] = pkt->dts;
+	printf("[%d:0x%x] pts: %" PRId64 ", dts: %" PRId64 ", cts: %" PRId64 ", diff: %" PRId64 ", bytes: %d%s\n", pkt->stream->stream, (unsigned int)pkt->stream->codecid, pkt->pts, pkt->dts, pkt->pts - pkt->dts, pkt->dts - s_dts[pkt->stream->stream], pkt->size, (pkt->flags& AVPACKET_FLAG_KEY)?"[I]":"");
+	s_dts[pkt->stream->stream] = pkt->dts;
+
+	if (avstream_type(pkt->stream) != AVSTREAM_VIDEO)
+		return 0;
+
+	r = avpkt2bs_input(&ctx->bs, pkt);
+	//struct aom_av1_t av1;
+	//memset(&av1, 0, sizeof(av1));
+	//aom_av1_codec_configuration_record_init(&av1, ctx->bs.ptr, r);
+	//fwrite(ctx->bs.ptr, 1, r, ctx->fout2);
+	//r = (int)fwrite(pkt->data, 1, pkt->size, ctx->fp);
+	//assert(r == pkt->size);
+
+	flv_muxer_hevc(ctx->flv, ctx->bs.ptr, r, pkt->pts, pkt->dts);
+	return 0;
+}
 
 static void* rtp_alloc(void* /*param*/, int bytes)
 {
@@ -142,6 +184,25 @@ static void rtp_payload_test(int payload, const char* encoding, uint16_t seq, ui
 	handler1.packet = rtp_decode_packet;
 	ctx.decoder = rtp_payload_decode_create(payload, encoding, &handler1, &ctx);
 
+#if defined(RTSP_DEMUXER)
+	avpkt2bs_create(&ctx.bs);
+	ctx.demuxer = rtsp_demuxer_create(0, 100, rtsp_onpacket, &ctx);
+	int r = rtsp_demuxer_add_payload(ctx.demuxer, 90000, 96, "H264", "");
+	r = rtsp_demuxer_add_payload(ctx.demuxer, 90000, 100, "PS", "");
+	r = rtsp_demuxer_add_payload(ctx.demuxer, 90000, 101, "VP9", "");
+	r = rtsp_demuxer_add_payload(ctx.demuxer, 90000, 102, "H264", "96 profile-level-id=42e01f");
+	r = rtsp_demuxer_add_payload(ctx.demuxer, 90000, 98, "H265", "");
+	r = rtsp_demuxer_add_payload(ctx.demuxer, 90000, 104, "H266", "");
+	//r = rtsp_demuxer_add_payload(ctx.demuxer, 90000, 99, "H264", "99 packetization-mode=1;profile-level-id=4D4033; sprop-parameter-sets=Z01AM5pkAeACH/4C3AQEBQAAAwPoAAB1MOhgAJ/8AAE/8i7y40MABP/gAAn/kXeXCgA=,aO44gA==");
+    r = rtsp_demuxer_add_payload(ctx.demuxer, 44100, 117, "MP4A-LATM", "117 config=400024200000;cpresent=0;object=2;profile-level-id=1");
+	r = rtsp_demuxer_add_payload(ctx.demuxer, 44100, 118, "MP4A-LATM", "118 config=400023200000;cpresent=0;object=2;profile-level-id=1");
+	assert(0 == r);
+
+	void* f = flv_writer_create("out.flv");
+	ctx.flv = flv_muxer_create(on_flv_packet, f);
+	flv_muxer_set_enhanced_rtmp(ctx.flv, 1);
+#endif
+
 	for(int i = 0; ;i++)
 	{
 		uint8_t s2[2];
@@ -153,8 +214,12 @@ static void rtp_payload_test(int payload, const char* encoding, uint16_t seq, ui
 		if (ctx.size != (int)fread(ctx.packet, 1, ctx.size, ctx.frtp))
 			break;
 
+#if defined(RTSP_DEMUXER)
+		rtsp_demuxer_input(ctx.demuxer, ctx.packet, ctx.size);
+#else
 		if (ctx.packet[1] < RTCP_FIR || ctx.packet[1] > RTCP_LIMIT)
 			rtp_payload_decode_input(ctx.decoder, ctx.packet, ctx.size);
+#endif
 	}
 
 	fclose(ctx.frtp);
@@ -163,7 +228,7 @@ static void rtp_payload_test(int payload, const char* encoding, uint16_t seq, ui
 	rtp_payload_decode_destroy(ctx.decoder);
 	rtp_payload_encode_destroy(ctx.encoder);
 
-	// todo: binary_diff(rtpfile£¬ deprecated)
+	// todo: binary_diff(rtpfileï¿½ï¿½ deprecated)
 }
 
 // http://www.live555.com/liveMedia/public/
