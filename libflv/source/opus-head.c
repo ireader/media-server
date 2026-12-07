@@ -62,12 +62,15 @@ int opus_head_save(const struct opus_head_t* opus, uint8_t* data, size_t bytes)
     data[17] = (uint8_t)(opus->output_gain >> 8); // LSB
     data[16] = (uint8_t)opus->output_gain;
     data[18] = opus->channel_mapping_family;
-    if (0 != opus->channel_mapping_family && bytes >= 29)
+    if (0 != opus->channel_mapping_family)
     {
+        // ChannelMappingTable: stream count, coupled count, one byte per output channel
+        if (opus->channels < 1 || opus->channels > 8 || bytes < 21 + (size_t)opus->channels)
+            return -1;
         data[19] = opus->stream_count;
         data[20] = opus->coupled_count;
-        memcpy(data+21, opus->channel_mapping, 8);
-        return 29;
+        memcpy(data+21, opus->channel_mapping, opus->channels);
+        return 21 + opus->channels;
     }
 
     return 19;
@@ -95,12 +98,15 @@ int opus_head_load(const uint8_t* data, size_t bytes, struct opus_head_t* opus)
     opus->output_gain = ((uint16_t)data[9] << 8) | data[8];
     opus->channel_mapping_family = data[10];
 
-    if (0 != opus->channel_mapping_family && bytes >= 21)
+    if (0 != opus->channel_mapping_family)
     {
+        // ChannelMappingTable: stream count, coupled count, one byte per output channel
+        if (bytes < 13 + (size_t)opus->channels)
+            return -1;
         opus->stream_count = data[11];
         opus->coupled_count = data[12];
-        memcpy(opus->channel_mapping, data+13, 8);
-        return 21 + n;
+        memcpy(opus->channel_mapping, data+13, opus->channels);
+        return 13 + opus->channels + n;
     }
     else
     {
@@ -402,6 +408,33 @@ static void opus_packet_getframes_test(void)
     opus_packet_getframes(data, sizeof(data), opus_onframe, NULL);
 }
 
+static void opus_head_mapping_table_test(void)
+{
+    uint8_t data[29];
+    struct opus_head_t opus;
+
+    // family 2 (ambisonics), 4 channels, 4 uncoupled streams: 19 + 2 + 4 bytes
+    const uint8_t foa[] = { 0x4f, 0x70, 0x75, 0x73, 0x48, 0x65, 0x61, 0x64, 0x01, 0x04, 0x38, 0x01, 0x80, 0xbb, 0x00, 0x00, 0x00, 0x00, 0x02, 0x04, 0x00, 0x00, 0x01, 0x02, 0x03 };
+    // family 1, 5.1: 19 + 2 + 6 bytes
+    const uint8_t surround[] = { 0x4f, 0x70, 0x75, 0x73, 0x48, 0x65, 0x61, 0x64, 0x01, 0x06, 0x38, 0x01, 0x80, 0xbb, 0x00, 0x00, 0x00, 0x00, 0x01, 0x04, 0x02, 0x00, 0x04, 0x01, 0x02, 0x03, 0x05 };
+
+    assert(sizeof(foa) == opus_head_load(foa, sizeof(foa), &opus));
+    assert(4 == opus.channels && 2 == opus.channel_mapping_family);
+    assert(4 == opus.stream_count && 0 == opus.coupled_count);
+    assert(0 == memcmp(foa + 21, opus.channel_mapping, 4));
+    assert(sizeof(foa) == opus_head_save(&opus, data, sizeof(data)));
+    assert(0 == memcmp(foa, data, sizeof(foa)));
+
+    assert(sizeof(surround) == opus_head_load(surround, sizeof(surround), &opus));
+    assert(6 == opus.channels && 1 == opus.channel_mapping_family);
+    assert(4 == opus.stream_count && 2 == opus.coupled_count);
+    assert(sizeof(surround) == opus_head_save(&opus, data, sizeof(data)));
+    assert(0 == memcmp(surround, data, sizeof(surround)));
+
+    // truncated mapping table
+    assert(opus_head_load(foa, sizeof(foa) - 1, &opus) < 0);
+}
+
 void opus_head_test(void)
 {
     uint8_t data[29];
@@ -415,6 +448,7 @@ void opus_head_test(void)
     assert(sizeof(src) == opus_head_save(&opus, data, sizeof(data)));
     assert(0 == memcmp(src, data, sizeof(src)));
 
+    opus_head_mapping_table_test();
     opus_packet_getframes_test();
 }
 #endif
