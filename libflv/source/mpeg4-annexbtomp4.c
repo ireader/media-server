@@ -307,12 +307,9 @@ static int h264_pps_copy(struct mpeg4_avc_t* avc, const uint8_t* nalu, size_t by
 		// replace the oldest pps
 		mpeg4_avc_remove(avc, avc->pps[0].data, avc->pps[0].bytes, avc->data + avc->off);
 		avc->off -= avc->pps[0].bytes;
-
-		avc->pps[0].data = avc->data + avc->off;
-		avc->pps[0].bytes = (uint16_t)bytes;
-		memcpy(avc->pps[0].data, nalu, bytes);
-		avc->off += bytes;
-		return 1; // set update flag
+		assert(avc->nb_pps > 0);
+		memmove(avc->pps, &avc->pps[1], (avc->nb_pps - 1)*sizeof(avc->pps[0]));
+		avc->nb_pps--;
 	}
 
 	// copy new
