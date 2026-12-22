@@ -289,7 +289,7 @@ int mov_reader_box(struct mov_t* mov, const struct mov_box_t* parent)
 		box.size = mov_buffer_r32(&mov->io);
 		box.type = mov_buffer_r32(&mov->io);
 		
-#if defined(MOV_READER_BOX_TREE) && !defined(NDEBUG)
+#if defined(MOV_READER_BOX_TREE) && (defined(DEBUG) || defined(_DEBUG))
 		box.level = parent->level + 1;
 		for (i = 0; i < parent->level; i++)
 			printf("\t");
