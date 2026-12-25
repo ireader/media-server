@@ -55,6 +55,10 @@ size_t sdt_read(struct pat_t *pat, const uint8_t* data, size_t bytes)
 //    uint32_t zero = (data[1] >> 6) & 0x01;
 //    uint32_t reserved = (data[1] >> 4) & 0x03;
     section_length = ((data[1] & 0x0F) << 8) | data[2];
+    // the fixed SDT header after section_length is 8 bytes + 4 bytes CRC32;
+    // a shorter section would make "section_length + 3 - 4" underflow (uint32)
+    if (section_length < 12)
+        return 0;
 //    uint32_t transport_stream_id = (data[3] << 8) | data[4];
 //    uint32_t reserved2 = (data[5] >> 6) & 0x03;
 //    uint32_t version_number = (data[5] >> 1) & 0x1F;
