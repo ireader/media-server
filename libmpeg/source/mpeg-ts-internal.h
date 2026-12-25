@@ -74,7 +74,7 @@ struct pmt_t
 	char proginfo[4]; // CUEI
 
 	unsigned int stream_count;
-	struct pes_t streams[4];
+	struct pes_t streams[8];
 };
 
 struct pat_t

@@ -4,6 +4,8 @@
 #include <string.h>
 #include <stdio.h>
 #include <map>
+#include <string>
+#include <vector>
 
 static void* ts_alloc(void* /*param*/, size_t bytes)
 {
@@ -88,4 +90,139 @@ void mpeg_ts_test(const char* input)
 	
 	mpeg_ts_destroy(ts);
 	fclose(fp);
+}
+
+#define TS_MAX_STREAMS 8
+
+static int ts_streams_write(void* param, const void* packet, size_t bytes)
+{
+	((std::string*)param)->append((const char*)packet, bytes);
+	return 0;
+}
+
+static void ts_streams_onstream(void* param, int stream, int /*codecid*/, const void* /*extra*/, int /*bytes*/, int /*finish*/)
+{
+	((std::vector<int>*)param)->push_back(stream);
+}
+
+static int ts_streams_onpacket(void* param, int /*program*/, int stream, int /*codecid*/, int /*flags*/, int64_t /*pts*/, int64_t /*dts*/, const void* data, size_t bytes)
+{
+	// the payload of every stream is filled with its own pid
+	for (size_t i = 0; i < bytes; i++)
+		assert((uint8_t)stream == ((const uint8_t*)data)[i]);
+	((int*)param)[stream & 0xFF]++;
+	return 0;
+}
+
+static void ts_streams_demux(const std::string& data, std::vector<int>* streams, int packets[256])
+{
+	struct ts_demuxer_notify_t notify;
+	notify.onstream = ts_streams_onstream;
+	memset(packets, 0, 256 * sizeof(packets[0]));
+	struct ts_demuxer_t* ts = ts_demuxer_create(ts_streams_onpacket, packets);
+	ts_demuxer_set_notify(ts, &notify, streams);
+	for (size_t i = 0; i + 188 <= data.size(); i += 188)
+		assert(0 == ts_demuxer_input(ts, (const uint8_t*)data.data() + i, 188));
+	ts_demuxer_flush(ts);
+	ts_demuxer_destroy(ts);
+}
+
+// 8 streams in one program, the 9th one is rejected by the muxer
+static void mpeg_ts_max_streams_test(void)
+{
+	std::string data;
+	struct mpeg_ts_func_t func;
+	memset(&func, 0, sizeof(func));
+	func.alloc = ts_alloc;
+	func.free = ts_free;
+	func.write = ts_streams_write;
+	void* ts = mpeg_ts_create(&func, &data);
+
+	std::vector<int> pids;
+	for (int i = 0; i < TS_MAX_STREAMS; i++)
+	{
+		pids.push_back(mpeg_ts_add_stream(ts, PSI_STREAM_MP3, NULL, 0));
+		assert(pids.back() > 0);
+	}
+	assert(mpeg_ts_add_stream(ts, PSI_STREAM_MP3, NULL, 0) < 0);
+
+	for (int n = 0; n < 3; n++)
+	{
+		for (size_t i = 0; i < pids.size(); i++)
+		{
+			std::string payload(300, (char)pids[i]);
+			assert(0 == mpeg_ts_write(ts, pids[i], 0, 9000 + n * 2160, 9000 + n * 2160, payload.data(), payload.size()));
+		}
+	}
+	mpeg_ts_destroy(ts);
+
+	int packets[256];
+	std::vector<int> streams;
+	ts_streams_demux(data, &streams, packets);
+	assert(streams == pids);
+	for (size_t i = 0; i < pids.size(); i++)
+		assert(3 == packets[pids[i] & 0xFF]);
+}
+
+static void ts_streams_section(std::string* data, int pid, int cc, const std::string& section)
+{
+	std::string packet;
+	packet.push_back(0x47);
+	packet.push_back((char)(0x40 | (pid >> 8)));
+	packet.push_back((char)pid);
+	packet.push_back((char)(0x10 | cc));
+	packet.push_back(0x00); // pointer
+	packet += section;
+	assert(packet.size() <= 188);
+	packet.append(188 - packet.size(), (char)0xFF);
+	*data += packet;
+}
+
+// the PMT declares 9 streams, the first 8 are kept and the last one is ignored
+static void mpeg_ts_too_many_streams_test(void)
+{
+	std::string pat("\x00\xB0\x0D\x00\x01\xC1\x00\x00\x00\x01\xF0\x00\x00\x00\x00\x00", 16);
+	std::string pmt("\x02\xB0", 2);
+	pmt.push_back((char)(9 + 5 * (TS_MAX_STREAMS + 1) + 4));
+	pmt.append("\x00\x01\xC1\x00\x00\xE1\x01\xF0\x00", 9);
+	for (int i = 0; i <= TS_MAX_STREAMS; i++)
+	{
+		pmt.push_back((char)PSI_STREAM_MP3);
+		pmt.push_back((char)0xE1);
+		pmt.push_back((char)(i + 1));
+		pmt.append("\xF0\x00", 2);
+	}
+	pmt.append(4, 0x00); // crc32
+
+	std::string data;
+	for (int n = 0; n < 2; n++)
+	{
+		ts_streams_section(&data, 0, n, pat);
+		ts_streams_section(&data, 0x1000, n, pmt);
+	}
+	for (int i = 0; i <= TS_MAX_STREAMS; i++)
+	{
+		// ts header, pes header with pts, payload
+		std::string packet("\x47\x41\x00\x10\x00\x00\x01\xC0\x00\xB2\x80\x80\x05\x21\x00\x01\x00\x01", 18);
+		packet[2] = (char)(i + 1);
+		packet.append(188 - packet.size(), (char)(i + 1));
+		data += packet;
+	}
+
+	int packets[256];
+	std::vector<int> streams;
+	ts_streams_demux(data, &streams, packets);
+	assert((size_t)TS_MAX_STREAMS == streams.size());
+	for (int i = 0; i < TS_MAX_STREAMS; i++)
+	{
+		assert(0x101 + i == streams[i]);
+		assert(1 == packets[i + 1]);
+	}
+	assert(0 == packets[TS_MAX_STREAMS + 1]);
+}
+
+extern "C" void mpeg_ts_streams_test(void)
+{
+	mpeg_ts_max_streams_test();
+	mpeg_ts_too_many_streams_test();
 }

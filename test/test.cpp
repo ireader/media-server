@@ -136,6 +136,7 @@ extern "C" DEF_FUN_VOID(mpeg4_vvc_test);
 extern "C" DEF_FUN_VOID(avswg_avs3_test);
 extern "C" DEF_FUN_VOID(mp3_header_test);
 extern "C" DEF_FUN_VOID(opus_head_test);
+extern "C" DEF_FUN_VOID(mpeg_ts_streams_test);
 extern "C" DEF_FUN_VOID(flac_streaminfo_test);
 extern "C" DEF_FUN_VOID(h264_mp4toannexb_test);
 extern "C" DEF_FUN_VOID(sdp_h264_test);
