@@ -178,13 +178,13 @@ static void ts_streams_section(std::string* data, int pid, int cc, const std::st
 	*data += packet;
 }
 
-// the PMT declares 9 streams, the first 8 are kept and the last one is ignored
-static void mpeg_ts_too_many_streams_test(void)
+// PAT and PMT with 9 streams, followed by one frame of each stream
+static void ts_streams_program(std::string* data, int cc, int version)
 {
 	std::string pat("\x00\xB0\x0D\x00\x01\xC1\x00\x00\x00\x01\xF0\x00\x00\x00\x00\x00", 16);
-	std::string pmt("\x02\xB0", 2);
-	pmt.push_back((char)(9 + 5 * (TS_MAX_STREAMS + 1) + 4));
-	pmt.append("\x00\x01\xC1\x00\x00\xE1\x01\xF0\x00", 9);
+	std::string pmt("\x02\xB0\x00\x00\x01\xC1\x00\x00\xE1\x01\xF0\x00", 12);
+	pmt[2] = (char)(9 + 5 * (TS_MAX_STREAMS + 1) + 4);
+	pmt[5] = (char)(0xC1 | (version << 1));
 	for (int i = 0; i <= TS_MAX_STREAMS; i++)
 	{
 		pmt.push_back((char)PSI_STREAM_MP3);
@@ -193,30 +193,37 @@ static void mpeg_ts_too_many_streams_test(void)
 		pmt.append("\xF0\x00", 2);
 	}
 	pmt.append(4, 0x00); // crc32
+	ts_streams_section(data, 0, cc, pat);
+	ts_streams_section(data, 0x1000, cc, pmt);
 
-	std::string data;
-	for (int n = 0; n < 2; n++)
-	{
-		ts_streams_section(&data, 0, n, pat);
-		ts_streams_section(&data, 0x1000, n, pmt);
-	}
 	for (int i = 0; i <= TS_MAX_STREAMS; i++)
 	{
 		// ts header, pes header with pts, payload
 		std::string packet("\x47\x41\x00\x10\x00\x00\x01\xC0\x00\xB2\x80\x80\x05\x21\x00\x01\x00\x01", 18);
 		packet[2] = (char)(i + 1);
+		packet[3] = (char)(0x10 | cc);
 		packet.append(188 - packet.size(), (char)(i + 1));
-		data += packet;
+		*data += packet;
 	}
+}
+
+// the PMT declares 9 streams, the first 8 are kept and the last one is ignored
+static void mpeg_ts_too_many_streams_test(void)
+{
+	std::string data;
+	ts_streams_program(&data, 0, 0);
+	ts_streams_program(&data, 1, 0);
+	ts_streams_program(&data, 2, 1); // the streams are read again on a new version
 
 	int packets[256];
 	std::vector<int> streams;
 	ts_streams_demux(data, &streams, packets);
-	assert((size_t)TS_MAX_STREAMS == streams.size());
+	assert((size_t)TS_MAX_STREAMS * 2 == streams.size());
 	for (int i = 0; i < TS_MAX_STREAMS; i++)
 	{
 		assert(0x101 + i == streams[i]);
-		assert(1 == packets[i + 1]);
+		assert(0x101 + i == streams[TS_MAX_STREAMS + i]);
+		assert(3 == packets[i + 1]);
 	}
 	assert(0 == packets[TS_MAX_STREAMS + 1]);
 }
