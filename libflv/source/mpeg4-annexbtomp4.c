@@ -59,12 +59,12 @@ static inline int h264_avcc_length(const uint8_t* h264, size_t bytes, size_t avc
 /// @return 1-true, 0-false
 static int mpeg4_h264_avcc_bitstream_valid(const uint8_t* h264, size_t bytes, size_t avcc)
 {
-	size_t n;
+	int n; // signed, h264_avcc_length returns <0 on error
 
 	while(avcc + 1 < bytes)
 	{
 		n = h264_avcc_length(h264, bytes, avcc);
-		if (n < 0 || n + avcc > bytes)
+		if (n < 0 || (size_t)n > bytes - avcc)
 			return 0; // invalid
 
 		h264 += n + avcc;
@@ -455,11 +455,17 @@ static void mpeg4_h264_bitstream_format_test(void)
 	const uint8_t bs5[] = { 0x00,0x00,0x00,0x00,0x01,0x67,0x42,0xe0,0x1e,0xab,0xcd, };
 	const uint8_t avcc3[] = { 0x00,0x00,0x06,0x67,0x42,0xe0,0x1e,0xab,0xcd, };
 	const uint8_t avcc4[] = { 0x00,0x00,0x00,0x06,0x67,0x42,0xe0,0x1e,0xab,0xcd, };
+	const uint8_t avcc4x2[] = { 0x00,0x00,0x00,0x06,0x67,0x42,0xe0,0x1e,0xab,0xcd, 0x00,0x00,0x00,0x04,0x28,0xce,0x3c,0x80, };
+	const uint8_t avcc4_exceed[] = { 0x00,0x00,0x00,0x07,0x67,0x42,0xe0,0x1e,0xab,0xcd, }; // length == remain + 1
+	const uint8_t avcc4_negative[] = { 0x00,0x00,0x00,0x06,0x67,0x42,0xe0,0x1e,0xab,0xcd, 0xff,0xff,0xff,0xfc,0x28,0xce,0x3c,0x80, }; // invalid length
 	assert(0 == mpeg4_h264_bitstream_format(bs3, sizeof(bs3)));
 	assert(0 == mpeg4_h264_bitstream_format(bs4, sizeof(bs4)));
 	assert(0 == mpeg4_h264_bitstream_format(bs5, sizeof(bs5)));
 	assert(3 == mpeg4_h264_bitstream_format(avcc3, sizeof(avcc3)));
 	assert(4 == mpeg4_h264_bitstream_format(avcc4, sizeof(avcc4)));	
+	assert(4 == mpeg4_h264_bitstream_format(avcc4x2, sizeof(avcc4x2)));
+	assert(-1 == mpeg4_h264_bitstream_format(avcc4_exceed, sizeof(avcc4_exceed)));
+	assert(-1 == mpeg4_h264_bitstream_format(avcc4_negative, sizeof(avcc4_negative)));
 }
 
 static void mpeg4_annexbtomp4_test2(void)
