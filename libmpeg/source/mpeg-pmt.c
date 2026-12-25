@@ -20,8 +20,7 @@ static struct pes_t* pmt_fetch(struct pmt_t* pmt, uint16_t pid)
     
     if(pmt->stream_count >= sizeof(pmt->streams) / sizeof(pmt->streams[0]))
     {
-        assert(0);
-        return NULL;
+        return NULL; // too many streams, keep the previous ones
     }
     
     // new stream
@@ -342,19 +341,9 @@ void pmt_clear(struct pmt_t* pmt)
 	for (i = 0; i < pmt->stream_count; i++)
 	{
 		pes = &pmt->streams[i];
-		if (pes->pkt.data)
-		{
-			free(pes->pkt.data);
-			pes->pkt.data = NULL;
-		}
-		pes->pkt.size = 0;
-
-		if (pes->esinfo)
-		{
-			free(pes->esinfo);
-			pes->esinfo = NULL;
-		}
-		pes->esinfo_len = 0;
+		free(pes->pkt.data);
+		free(pes->esinfo);
+		memset(pes, 0, sizeof(*pes));
 	}
 	pmt->stream_count = 0;
 

@@ -507,10 +507,7 @@ static int mpeg_ts_pmt_add_stream(mpeg_ts_enc_context_t* ts, struct pmt_t* pmt, 
 {
 	struct pes_t* stream = NULL;
 	if (!ts || !pmt || pmt->stream_count >= sizeof(pmt->streams) / sizeof(pmt->streams[0]))
-	{
-		assert(0);
-		return -1;
-	}
+		return -1; // too many streams
 
 	stream = &pmt->streams[pmt->stream_count];
 	stream->codecid = (uint8_t)codecid;
