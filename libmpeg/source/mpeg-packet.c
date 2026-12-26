@@ -764,7 +764,11 @@ int pes_packet(struct packet_t* pkt, struct pes_t* pes, const void* data, size_t
         pkt->flags = pes->flags;
 
         // for audio packet only, H.264/H.265 pes->len maybe incorrect
+        // video waits for the next timestamp, don't probe all pending data again on every PES
         assert(PSI_STREAM_H264 != pes->codecid && PSI_STREAM_H265 != pes->codecid && PSI_STREAM_H266 != pes->codecid);
+#if !defined(MPEG_LIVING_VIDEO_FRAME_DEMUX)
+        if (PES_SID_VIDEO != pes->sid)
+#endif
         if (pes->len > 0 && pes->pkt.size >= pes->len)
         {
             r = pes_packet_codec_detect(pes, pkt, 0, &codecid);
@@ -775,18 +779,14 @@ int pes_packet(struct packet_t* pkt, struct pes_t* pes, const void* data, size_t
 
             pkt->codecid = pes->codecid = (uint8_t)codecid;
             if (PSI_STREAM_H264 == codecid || PSI_STREAM_H265 == codecid || PSI_STREAM_H266 == codecid)
-                return mpeg_packet_h26x(pkt, pes, size, consume, handler, param);
+                return mpeg_packet_h26x(pkt, pes, pkt->size, consume, handler, param); // nothing has been scanned yet
 
-#if !defined(MPEG_LIVING_VIDEO_FRAME_DEMUX)
-            if (PES_SID_VIDEO != pes->sid)
-#endif
-            {
             assert(pes->pkt.size == pes->len || (pkt->flags & MPEG_FLAG_PACKET_CORRUPT)); // packet lost
             r = handler(param, pes->pn, pes->pid, pkt->codecid, pkt->flags, pkt->pts, pkt->dts, pes->pkt.data, pes->len);
             pkt->size = 0; // new packet start
-            }
         }
     }
 
     return r;
+
 }

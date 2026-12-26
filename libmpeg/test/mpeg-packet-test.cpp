@@ -1040,7 +1040,7 @@ static void mpeg_packet_reserved_mpeg12_test(int expected_codecid, int finite_pe
         ctx.pes.len = (uint32_t)first.size();
     mpeg_packet_test_input(&ctx, first, 1, 9000);
     assert(ctx.outputs.empty());
-    assert((finite_pes ? expected_codecid : PSI_STREAM_RESERVED) == ctx.pes.codecid);
+    assert(PSI_STREAM_RESERVED == ctx.pes.codecid); // probe on the next timestamp
 
     if (finite_pes)
         ctx.pes.len = (uint32_t)second.size();
@@ -1170,7 +1170,6 @@ static void mpeg_packet_reserved_mpeg12_cross_pes_probe_test()
         mpeg_packet_test_input(&ctx, second, 1, 12600,
             MPEG_FLAG_PACKET_CORRUPT);
         assert(ctx.outputs.empty());
-        assert(codecid == ctx.pes.codecid);
 
         ctx.expected_codecid = codecid;
         std::string third = mpeg_packet_test_picture(2);
@@ -1218,7 +1217,6 @@ static void mpeg_packet_reserved_mpeg12_independent_probe_test()
         assert(first == ctx.outputs[0].data);
         assert(9000 == ctx.outputs[0].pts);
         assert(0 != (ctx.outputs[0].flags & MPEG_FLAG_PACKET_LOST));
-        assert(PSI_STREAM_MPEG1 == ctx.pes.codecid);
 
         ctx.expected_codecid = PSI_STREAM_MPEG1;
         std::string third = mpeg_packet_test_picture(2);
@@ -1315,7 +1313,6 @@ static void mpeg_packet_reserved_mpeg12_need_more_bounded_test()
     assert(2 == ctx.outputs.size());
     assert(PSI_STREAM_RESERVED == ctx.outputs[1].codecid);
     assert(second == ctx.outputs[1].data);
-    assert(PSI_STREAM_MPEG1 == ctx.pes.codecid);
 
     ctx.expected_codecid = PSI_STREAM_MPEG1;
     std::string fourth = mpeg_packet_test_picture(2);
@@ -1399,7 +1396,7 @@ static void mpeg_packet_reserved_h264_and_mpeg4_test()
         ctx.expected_codecid = PSI_STREAM_H264;
         ctx.pes.len = (uint32_t)first.size();
         mpeg_packet_test_input(&ctx, first, 1, 9000);
-        assert(PSI_STREAM_H264 == ctx.pes.codecid);
+        assert(PSI_STREAM_RESERVED == ctx.pes.codecid); // probe on the next timestamp
         mpeg_packet_test_input(&ctx, second, 1, 12600);
         assert(PSI_STREAM_H264 == ctx.pes.codecid);
         assert(!ctx.outputs.empty());
@@ -1416,13 +1413,41 @@ static void mpeg_packet_reserved_h264_and_mpeg4_test()
         ctx.expected_codecid = PSI_STREAM_MPEG4;
         ctx.pes.len = (uint32_t)mpeg4.size();
         mpeg_packet_test_input(&ctx, mpeg4, 1, 9000);
-        assert(PSI_STREAM_MPEG4 == ctx.pes.codecid);
+        assert(PSI_STREAM_RESERVED == ctx.pes.codecid);
         mpeg_packet_test_input(&ctx, std::string("x", 1), 1, 12600);
         assert(1 == ctx.outputs.size());
         assert(PSI_STREAM_MPEG4 == ctx.outputs[0].codecid);
         assert(mpeg4 == ctx.outputs[0].data);
         mpeg_packet_test_destroy(&ctx);
     }
+}
+
+// Streams other than PES_SID_VIDEO are probed when the PES is complete. All of the
+// pending data must be split then, not only the last input.
+static void mpeg_packet_reserved_h264_chunks_test()
+{
+    std::string first = mpeg_packet_test_h264_nal(0x67);
+    first += mpeg_packet_test_h264_nal(0x68);
+    first += mpeg_packet_test_h26x_nal(PSI_STREAM_H264, 5, 1);
+    first.append(64, (char)0x55);
+    std::string second = mpeg_packet_test_h26x_access_unit(PSI_STREAM_H264, 0, 256);
+    const size_t split = first.size() + 128;
+
+    struct mpeg_packet_test_t ctx;
+    mpeg_packet_test_init(&ctx);
+    ctx.pes.sid = PES_SID_VIDEO + 1;
+    ctx.pes.codecid = PSI_STREAM_RESERVED;
+    ctx.expected_codecid = PSI_STREAM_H264;
+    ctx.pes.len = (uint32_t)(first.size() + second.size());
+    std::string data = first + second;
+    mpeg_packet_test_input(&ctx, data.substr(0, split), 1, 9000);
+    assert(ctx.outputs.empty());
+    mpeg_packet_test_input(&ctx, data.substr(split), 0, 9000);
+    assert(PSI_STREAM_H264 == ctx.pes.codecid);
+    assert(1 == ctx.outputs.size());
+    assert(first == ctx.outputs[0].data);
+    assert(0 != (ctx.outputs[0].flags & MPEG_FLAG_IDR_FRAME));
+    mpeg_packet_test_destroy(&ctx);
 }
 
 static void mpeg_packet_reserved_h264_append_failure_atomic_test()
@@ -3963,6 +3988,7 @@ extern "C" void mpeg_packet_test(void)
     mpeg_packet_reserved_mpeg12_metadata_test();
     mpeg_packet_reserved_mpeg12_handler_error_test();
     mpeg_packet_reserved_h264_and_mpeg4_test();
+    mpeg_packet_reserved_h264_chunks_test();
     mpeg_packet_reserved_h264_append_failure_atomic_test();
     mpeg_packet_codecid_transition_test();
     mpeg_packet_size_limit_test();
