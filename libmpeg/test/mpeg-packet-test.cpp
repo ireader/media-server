@@ -2837,88 +2837,6 @@ static void mpeg_ts_packet_header_only_flush_preserves_previous_test()
     assert(0 == ts_demuxer_destroy(demuxer));
 }
 
-static void mpeg_ts_packet_incomplete_finite_pes_flush_test()
-{
-    static const char picture_i[] = {
-        0x00, 0x00, 0x01, 0x00, 0x00, 0x08, (char)0xFF, (char)0xFF,
-        0x00, 0x00, 0x01, 0x01
-    };
-    static const char picture_p[] = {
-        0x00, 0x00, 0x01, 0x00, 0x00, 0x10, (char)0xFF, (char)0xFF,
-        0x00, 0x00, 0x01, 0x01
-    };
-    struct mpeg_ts_func_t func;
-    struct mpeg_ps_packet_test_t ctx;
-    memset(&func, 0, sizeof(func));
-    func.alloc = mpeg_ps_packet_alloc;
-    func.free = mpeg_ps_packet_free;
-    func.write = mpeg_ts_packet_write;
-    ctx.handler_result = 0;
-
-    void* muxer = mpeg_ts_create(&func, &ctx);
-    assert(NULL != muxer);
-    int stream = mpeg_ts_add_stream(muxer, PSI_STREAM_MPEG2, NULL, 0);
-    assert(stream > 0);
-    std::string incomplete(picture_i, sizeof(picture_i));
-    incomplete.append(1200, (char)0x11);
-    std::string next(picture_p, sizeof(picture_p));
-    next.append(512, (char)0x22);
-    size_t incomplete_begin = ctx.data.size();
-    assert(0 == mpeg_ts_write(muxer, stream, MPEG_FLAG_IDR_FRAME,
-        9000, 8100, incomplete.data(), incomplete.size()));
-    size_t incomplete_end = ctx.data.size();
-    size_t next_begin = ctx.data.size();
-    assert(0 == mpeg_ts_write(muxer, stream, 0,
-        16200, 15300, next.data(), next.size()));
-    size_t next_end = ctx.data.size();
-    assert(0 == mpeg_ts_destroy(muxer));
-
-    size_t incomplete_pusi = mpeg_ts_find_pusi_packet(ctx.data,
-        incomplete_begin, incomplete_end, stream);
-    size_t next_pusi = mpeg_ts_find_pusi_packet(ctx.data, next_begin,
-        next_end, stream);
-    const uint8_t* first_packet =
-        (const uint8_t*)ctx.data.data() + incomplete_pusi;
-    int cc = first_packet[3] & 0x0F;
-    std::string next_packets = ctx.data.substr(next_pusi,
-        next_end - next_pusi);
-    for (size_t i = 0; i < next_packets.size(); i += 188)
-    {
-        uint8_t* packet = (uint8_t*)&next_packets[i];
-        int packet_pid = ((packet[1] << 8) | packet[2]) & 0x1FFF;
-        if (packet_pid == stream && 0 != (packet[3] & 0x10))
-        {
-            cc = (cc + 1) & 0x0F;
-            packet[3] = (uint8_t)((packet[3] & 0xF0) | cc);
-        }
-    }
-
-    struct ts_demuxer_t* demuxer = ts_demuxer_create(
-        mpeg_ts_packet_onpacket, &ctx);
-    assert(NULL != demuxer);
-    for (size_t i = 0; i < incomplete_pusi + 188; i += 188)
-    {
-        assert(0 == ts_demuxer_input(demuxer,
-            (const uint8_t*)ctx.data.data() + i, 188));
-    }
-    assert(0 == ts_demuxer_flush(demuxer));
-    assert(ctx.outputs.empty());
-
-    for (size_t i = 0; i < next_packets.size(); i += 188)
-    {
-        assert(0 == ts_demuxer_input(demuxer,
-            (const uint8_t*)next_packets.data() + i, 188));
-    }
-    assert(0 == ts_demuxer_flush(demuxer));
-    assert(1 == ctx.outputs.size());
-    assert(next == ctx.outputs[0].data);
-    assert(16200 == ctx.outputs[0].pts);
-    assert(15300 == ctx.outputs[0].dts);
-    assert(0 != (ctx.outputs[0].flags & MPEG_FLAG_PACKET_LOST));
-    assert(0 == (ctx.outputs[0].flags & MPEG_FLAG_PACKET_CORRUPT));
-    assert(0 == ts_demuxer_destroy(demuxer));
-}
-
 static void mpeg_ts_packet_incomplete_audio_flush_test()
 {
     struct mpeg_ts_func_t func;
@@ -3046,81 +2964,85 @@ static void mpeg_ts_packet_unbounded_pes_test()
     assert(0 == ts_demuxer_destroy(demuxer));
 }
 
-static void mpeg_ts_packet_incomplete_finite_pes_pusi_test()
+// PES_packet_length of video is often wrong, frames must be split by PUSI only.
+// For audio a length that is too large must not drop the frame either.
+static void mpeg_ts_packet_wrong_pes_length_test()
 {
-    static const char picture_i[] = {
-        0x00, 0x00, 0x01, 0x00, 0x00, 0x08, (char)0xFF, (char)0xFF,
-        0x00, 0x00, 0x01, 0x01
+    static const int codecs[] = {
+        PSI_STREAM_H264, PSI_STREAM_H265, PSI_STREAM_H266,
+        PSI_STREAM_MPEG1, PSI_STREAM_MPEG2, PSI_STREAM_MPEG4, PSI_STREAM_AAC,
     };
-    static const char picture_p[] = {
-        0x00, 0x00, 0x01, 0x00, 0x00, 0x10, (char)0xFF, (char)0xFF,
-        0x00, 0x00, 0x01, 0x01
-    };
-    struct mpeg_ts_func_t func;
-    struct mpeg_ps_packet_test_t ctx;
-
-    memset(&func, 0, sizeof(func));
-    func.alloc = mpeg_ps_packet_alloc;
-    func.free = mpeg_ps_packet_free;
-    func.write = mpeg_ts_packet_write;
-    ctx.handler_result = 0;
-
-    void* muxer = mpeg_ts_create(&func, &ctx);
-    assert(NULL != muxer);
-    int stream = mpeg_ts_add_stream(muxer, PSI_STREAM_MPEG2, NULL, 0);
-    assert(stream > 0);
-    std::string incomplete(picture_i, sizeof(picture_i));
-    incomplete.append(1200, (char)0x11);
-    std::string next(picture_p, sizeof(picture_p));
-    next.append(512, (char)0x22);
-    size_t incomplete_begin = ctx.data.size();
-    assert(0 == mpeg_ts_write(muxer, stream, MPEG_FLAG_IDR_FRAME,
-        9000, 8100, incomplete.data(), incomplete.size()));
-    size_t incomplete_end = ctx.data.size();
-    size_t next_begin = ctx.data.size();
-    assert(0 == mpeg_ts_write(muxer, stream, 0,
-        16200, 15300, next.data(), next.size()));
-    size_t next_end = ctx.data.size();
-    assert(0 == mpeg_ts_destroy(muxer));
-
-    size_t incomplete_pusi = mpeg_ts_find_pusi_packet(ctx.data,
-        incomplete_begin, incomplete_end, stream);
-    size_t next_pusi = mpeg_ts_find_pusi_packet(ctx.data,
-        next_begin, next_end, stream);
-    assert(incomplete_pusi + 188 < incomplete_end);
-    const uint8_t* packet =
-        (const uint8_t*)ctx.data.data() + incomplete_pusi;
-    int cc = packet[3] & 0x0F;
-    std::string input = ctx.data.substr(0, incomplete_pusi + 188);
-    std::string next_packets = ctx.data.substr(next_pusi, next_end - next_pusi);
-    for (size_t i = 0; i < next_packets.size(); i += 188)
+    for (size_t n = 0; n < sizeof(codecs) / sizeof(codecs[0]); ++n)
     {
-        uint8_t* current = (uint8_t*)&next_packets[i];
-        int packet_pid = ((current[1] << 8) | current[2]) & 0x1FFF;
-        if (packet_pid == stream && 0 != (current[3] & 0x10))
+        const int codecid = codecs[n];
+        struct mpeg_ts_func_t func;
+        struct mpeg_ps_packet_test_t mux;
+        memset(&func, 0, sizeof(func));
+        func.alloc = mpeg_ps_packet_alloc;
+        func.free = mpeg_ps_packet_free;
+        func.write = mpeg_ts_packet_write;
+        mux.handler_result = 0;
+
+        void* muxer = mpeg_ts_create(&func, &mux);
+        assert(NULL != muxer);
+        int stream = mpeg_ts_add_stream(muxer, codecid, NULL, 0);
+        assert(stream > 0);
+        for (int i = 0; i < 4; ++i)
         {
-            cc = (cc + 1) & 0x0F;
-            current[3] = (uint8_t)((current[3] & 0xF0) | cc);
+            std::string frame;
+            if (PSI_STREAM_MPEG1 == codecid || PSI_STREAM_MPEG2 == codecid)
+                frame = mpeg_packet_test_picture(0 == i ? 1 : 2) + mpeg_packet_test_slice();
+            else if (PSI_STREAM_MPEG4 == codecid || PSI_STREAM_AAC == codecid)
+                frame = std::string(16, (char)(0x11 + i));
+            else
+                frame = mpeg_packet_test_h26x_access_unit(codecid, 0 == i, 16);
+            frame.append(600, (char)(0x11 + i));
+            assert(0 == mpeg_ts_write(muxer, stream, 0 == i ? MPEG_FLAG_IDR_FRAME : 0,
+                9000 + i * 3600, 9000 + i * 3600, frame.data(), frame.size()));
+        }
+        assert(0 == mpeg_ts_destroy(muxer));
+
+        static const int lengths[] = { 0 /* unchanged */, 6, 0xFFFF, -300 };
+        const size_t count = PSI_STREAM_AAC == codecid ? 3 : sizeof(lengths) / sizeof(lengths[0]);
+        std::vector<mpeg_packet_output_t> expected;
+        for (size_t k = 0; k < count; ++k)
+        {
+            std::string input = mux.data;
+            for (size_t i = 0; i < input.size(); i += 188)
+            {
+                uint8_t* packet = (uint8_t*)&input[i];
+                int pid = ((packet[1] << 8) | packet[2]) & 0x1FFF;
+                if (stream != pid || 0 == (packet[1] & 0x40))
+                    continue;
+                uint8_t* length = packet + mpeg_ts_payload_offset(packet) + 4;
+                int value = 0xFFFF == lengths[k] ? 0xFFFF
+                    : ((length[0] << 8) | length[1]) + lengths[k];
+                assert(value > 0);
+                length[0] = (uint8_t)(value >> 8);
+                length[1] = (uint8_t)value;
+            }
+
+            struct mpeg_ps_packet_test_t ctx;
+            ctx.handler_result = 0;
+            struct ts_demuxer_t* demuxer = ts_demuxer_create(
+                mpeg_ts_packet_onpacket_any, &ctx);
+            assert(NULL != demuxer);
+            for (size_t i = 0; i < input.size(); i += 188)
+                assert(0 == ts_demuxer_input(demuxer, (const uint8_t*)input.data() + i, 188));
+            assert(0 == ts_demuxer_destroy(demuxer));
+
+            if (0 == k)
+                expected = ctx.outputs;
+            // the last frame may be still waiting for the next PUSI
+            assert(ctx.outputs.size() >= 3);
+            for (size_t i = 0; i < 3; ++i)
+
+            {
+                assert(expected[i].data == ctx.outputs[i].data);
+                assert(expected[i].pts == ctx.outputs[i].pts);
+            }
         }
     }
-    input += next_packets;
-
-    struct ts_demuxer_t* demuxer = ts_demuxer_create(
-        mpeg_ts_packet_onpacket, &ctx);
-    assert(NULL != demuxer);
-    for (size_t i = 0; i < input.size(); i += 188)
-    {
-        assert(0 == ts_demuxer_input(demuxer,
-            (const uint8_t*)input.data() + i, 188));
-    }
-    assert(0 == ts_demuxer_flush(demuxer));
-    assert(1 == ctx.outputs.size());
-    assert(next == ctx.outputs[0].data);
-    assert(0 != (ctx.outputs[0].flags & MPEG_FLAG_PACKET_LOST));
-    assert(0 == (ctx.outputs[0].flags & MPEG_FLAG_PACKET_CORRUPT));
-    assert(16200 == ctx.outputs[0].pts);
-    assert(15300 == ctx.outputs[0].dts);
-    assert(0 == ts_demuxer_destroy(demuxer));
 }
 
 static void mpeg_ts_packet_interleaved_streams_test()
@@ -3709,101 +3631,6 @@ static std::string mpeg_ts_h26x_collect_pid_payload(const std::string& data,
     return payload;
 }
 
-static void mpeg_ts_packet_incomplete_finite_h26x_flush_test()
-{
-    static const int codecs[] = {
-        PSI_STREAM_H264, PSI_STREAM_H265, PSI_STREAM_H266,
-    };
-
-    for (size_t n = 0; n < sizeof(codecs) / sizeof(codecs[0]); ++n)
-    {
-        const int codecid = codecs[n];
-        struct mpeg_ts_func_t func;
-        struct mpeg_ps_packet_test_t ctx;
-        memset(&func, 0, sizeof(func));
-        func.alloc = mpeg_ps_packet_alloc;
-        func.free = mpeg_ps_packet_free;
-        func.write = mpeg_ts_packet_write;
-        ctx.handler_result = 0;
-
-        void* muxer = mpeg_ts_create(&func, &ctx);
-        mpeg_packet_test_require(NULL != muxer);
-        int stream = mpeg_ts_add_stream(muxer, codecid, NULL, 0);
-        mpeg_packet_test_require(stream > 0);
-        std::string incomplete = mpeg_packet_test_h26x_access_unit(codecid,
-            1, 512);
-        std::string next = mpeg_packet_test_h26x_access_unit(codecid, 0, 64);
-        std::string expected_next = mpeg_packet_test_h26x_callback_data(codecid,
-            next);
-        mpeg_packet_test_require(incomplete.size() > 184);
-        size_t incomplete_begin = ctx.data.size();
-        mpeg_packet_test_require(0 == mpeg_ts_write(muxer, stream,
-            MPEG_FLAG_IDR_FRAME, 9000, 8100, incomplete.data(),
-            incomplete.size()));
-        size_t incomplete_end = ctx.data.size();
-        size_t next_begin = ctx.data.size();
-        mpeg_packet_test_require(0 == mpeg_ts_write(muxer, stream, 0,
-            16200, 15300, next.data(), next.size()));
-        size_t next_end = ctx.data.size();
-        mpeg_packet_test_require(0 == mpeg_ts_destroy(muxer));
-
-        size_t incomplete_pusi = mpeg_ts_find_pusi_packet(ctx.data,
-            incomplete_begin, incomplete_end, stream);
-        size_t next_pusi = mpeg_ts_find_pusi_packet(ctx.data, next_begin,
-            next_end, stream);
-        mpeg_packet_test_require(incomplete_pusi < incomplete_end);
-        mpeg_packet_test_require(next_pusi < next_end);
-        const uint8_t* first_packet =
-            (const uint8_t*)ctx.data.data() + incomplete_pusi;
-        int cc = first_packet[3] & 0x0F;
-        std::string next_packets = ctx.data.substr(next_pusi,
-            next_end - next_pusi);
-        mpeg_packet_test_require(0 == next_packets.size() % 188);
-        for (size_t i = 0; i < next_packets.size(); i += 188)
-        {
-            uint8_t* packet = (uint8_t*)&next_packets[i];
-            int packet_pid = ((packet[1] << 8) | packet[2]) & 0x1FFF;
-            if (packet_pid == stream && 0 != (packet[3] & 0x10))
-            {
-                cc = (cc + 1) & 0x0F;
-                packet[3] = (uint8_t)((packet[3] & 0xF0) | cc);
-            }
-        }
-
-        struct ts_demuxer_t* demuxer = ts_demuxer_create(
-            mpeg_ts_packet_onpacket_any, &ctx);
-        mpeg_packet_test_require(NULL != demuxer);
-        for (size_t i = 0; i < incomplete_pusi + 188; i += 188)
-        {
-            mpeg_packet_test_require(0 == ts_demuxer_input(demuxer,
-                (const uint8_t*)ctx.data.data() + i, 188));
-        }
-        mpeg_packet_test_require(0 == ts_demuxer_flush(demuxer));
-        mpeg_packet_test_require(ctx.outputs.empty());
-        mpeg_packet_test_require(0 == ts_demuxer_flush(demuxer));
-        mpeg_packet_test_require(ctx.outputs.empty());
-
-        for (size_t i = 0; i < next_packets.size(); i += 188)
-        {
-            mpeg_packet_test_require(0 == ts_demuxer_input(demuxer,
-                (const uint8_t*)next_packets.data() + i, 188));
-        }
-        mpeg_packet_test_require(0 == ts_demuxer_flush(demuxer));
-        mpeg_packet_test_require(1 == ctx.outputs.size());
-        mpeg_packet_test_require(codecid == ctx.outputs[0].codecid);
-        mpeg_packet_test_require(expected_next == ctx.outputs[0].data);
-        mpeg_packet_test_require(16200 == ctx.outputs[0].pts);
-        mpeg_packet_test_require(15300 == ctx.outputs[0].dts);
-        mpeg_packet_test_require(0 != (ctx.outputs[0].flags
-            & MPEG_FLAG_PACKET_LOST));
-        mpeg_packet_test_require(0 == (ctx.outputs[0].flags
-            & MPEG_FLAG_PACKET_CORRUPT));
-        mpeg_packet_test_require(0 == ts_demuxer_flush(demuxer));
-        mpeg_packet_test_require(1 == ctx.outputs.size());
-        mpeg_packet_test_require(0 == ts_demuxer_destroy(demuxer));
-    }
-}
-
 static void mpeg_ts_packet_h26x_header_only_flush_preserves_previous_test()
 {
     static const int codecs[] = {
@@ -3878,14 +3705,6 @@ static void mpeg_ts_packet_h26x_header_only_flush_preserves_previous_test()
 
 static void mpeg_ts_packet_pes_payload_boundary_test()
 {
-    static const char picture_i[] = {
-        0x00, 0x00, 0x01, 0x00, 0x00, 0x08, (char)0xFF, (char)0xFF,
-        0x00, 0x00, 0x01, 0x01
-    };
-    static const char picture_p[] = {
-        0x00, 0x00, 0x01, 0x00, 0x00, 0x10, (char)0xFF, (char)0xFF,
-        0x00, 0x00, 0x01, 0x01
-    };
     struct mpeg_ts_func_t func;
     struct mpeg_ps_packet_test_t ctx;
 
@@ -3897,13 +3716,11 @@ static void mpeg_ts_packet_pes_payload_boundary_test()
 
     void* muxer = mpeg_ts_create(&func, &ctx);
     assert(NULL != muxer);
-    int stream = mpeg_ts_add_stream(muxer, PSI_STREAM_MPEG2, NULL, 0);
+    int stream = mpeg_ts_add_stream(muxer, PSI_STREAM_AAC, NULL, 0);
     assert(stream > 0);
-    std::string first(picture_i, sizeof(picture_i));
-    first.append(512, (char)0x11);
-    std::string next(picture_p, sizeof(picture_p));
-    next.append(512, (char)0x22);
-    assert(0 == mpeg_ts_write(muxer, stream, MPEG_FLAG_IDR_FRAME,
+    std::string first(524, (char)0x11);
+    std::string next(524, (char)0x22);
+    assert(0 == mpeg_ts_write(muxer, stream, 0,
         9000, 9000, first.data(), first.size()));
     size_t insert = ctx.data.size();
     assert(0 == mpeg_ts_write(muxer, stream, 0,
@@ -3931,17 +3748,17 @@ static void mpeg_ts_packet_pes_payload_boundary_test()
             current[3] = (uint8_t)((current[3] & 0xF0) | ((current[3] + 1) & 0x0F));
     }
 
-    struct ts_demuxer_t* demuxer = ts_demuxer_create(mpeg_ts_packet_onpacket, &ctx);
+    struct ts_demuxer_t* demuxer = ts_demuxer_create(
+        mpeg_ts_packet_onpacket_any, &ctx);
     assert(NULL != demuxer);
     for (size_t i = 0; i < ctx.data.size(); i += 188)
     {
         assert(0 == ts_demuxer_input(demuxer,
             (const uint8_t*)ctx.data.data() + i, 188));
     }
-    assert(1 == ctx.outputs.size());
-    assert(first == ctx.outputs[0].data);
     assert(0 == ts_demuxer_flush(demuxer));
     assert(2 == ctx.outputs.size());
+    assert(first == ctx.outputs[0].data);
     assert(next == ctx.outputs[1].data);
     assert(0 == ts_demuxer_destroy(demuxer));
 }
@@ -4153,22 +3970,20 @@ extern "C" void mpeg_packet_test(void)
     mpeg_ts_packet_initial_cc_test();
     mpeg_ts_packet_duplicate_payload_test();
     mpeg_ts_packet_segment_restart_test();
+    mpeg_ts_packet_wrong_pes_length_test();
     mpeg_ts_packet_adaptation_only_cc_test();
     mpeg_ts_packet_error_retransmission_test();
     mpeg_pmt_clear_stream_state_test();
     mpeg_ps_packet_continuous_test();
     mpeg_ps_packet_no_psm_variable_chunks_test();
-    mpeg_ts_packet_incomplete_finite_h26x_flush_test();
     mpeg_ts_packet_h26x_header_only_flush_preserves_previous_test();
 #if defined(MPEG_PACKET_INVALID_PES_TEST)
     mpeg_packet_invalid_pes_test();
     mpeg_ts_packet_split_pes_header_test();
     mpeg_ts_packet_header_only_start_test();
     mpeg_ts_packet_header_only_flush_preserves_previous_test();
-    mpeg_ts_packet_incomplete_finite_pes_flush_test();
     mpeg_ts_packet_incomplete_audio_flush_test();
     mpeg_ts_packet_unbounded_pes_test();
-    mpeg_ts_packet_incomplete_finite_pes_pusi_test();
     mpeg_ts_packet_interleaved_streams_test();
     mpeg_ts_packet_handler_error_state_test();
     mpeg_ts_packet_invalid_pes_continuation_test();
@@ -4190,7 +4005,6 @@ extern "C" void mpeg_packet_test(void)
 #if defined(MPEG_PACKET_H26X_FLUSH_TEST_ONLY)
 int main()
 {
-    mpeg_ts_packet_incomplete_finite_h26x_flush_test();
     mpeg_ts_packet_h26x_header_only_flush_preserves_previous_test();
     return 0;
 }
@@ -4199,7 +4013,6 @@ int main()
 {
 #if defined(MPEG_PACKET_INVALID_PES_TEST) && defined(NDEBUG)
     mpeg_packet_invalid_pes_test();
-    mpeg_ts_packet_incomplete_finite_h26x_flush_test();
     mpeg_ts_packet_h26x_header_only_flush_preserves_previous_test();
 #else
     mpeg_packet_test();

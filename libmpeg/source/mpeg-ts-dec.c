@@ -262,9 +262,12 @@ static int ts_demuxer_read_pes_header(struct pes_t* pes,
 		return MPEG_ERROR_INVALID_DATA;
 
 	state->header_bytes = 0;
-	// A zero PES_packet_length extends to the next PUSI.
-	// PES_packet_length 为零时，当前 PES 持续到下一个 PUSI。
-	state->payload_remaining = 0 == packet_length
+	// A zero PES_packet_length extends to the next PUSI. So does every video PES,
+	// its length is often wrong, e.g. truncated to 16 bits for frames over 64KB.
+	// PES_packet_length 为零时，当前 PES 持续到下一个 PUSI。视频的长度经常不准
+	// (如超过 64KB 的帧仍填 16 位长度)，同样以下一个 PUSI 为界。
+	state->payload_remaining = 0 == packet_length || mpeg_stream_type_video(pes->codecid)
+
 		? PES_PAYLOAD_UNBOUNDED
 		: pes->len;
 	state->payload_start = 1;
@@ -481,14 +484,6 @@ int ts_demuxer_input(struct ts_demuxer_t* ts, const uint8_t* data, size_t bytes)
 
 							if (pkhd.payload_unit_start_indicator)
 							{
-								if (state->have_header
-									&& 0 != state->payload_remaining
-									&& PES_PAYLOAD_UNBOUNDED != state->payload_remaining)
-								{
-									pes->flags |= MPEG_FLAG_PACKET_CORRUPT
-										| MPEG_FLAG_PACKET_LOST;
-									pes_packet_discontinuity(&pes->pkt);
-								}
 								ts_demuxer_reset_pes_header(state);
 								assert(bytes - i <= sizeof(state->header));
 								memcpy(state->header, data + i, bytes - i); // for duplicate packet check
