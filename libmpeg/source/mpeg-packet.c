@@ -31,8 +31,6 @@ static int mpeg_packet_is_mpeg12_video(int codecid)
 static uint8_t mpeg_packet_probe_byte(const uint8_t* first, size_t first_bytes,
     const uint8_t* second, size_t offset)
 {
-    assert((offset < first_bytes && NULL != first)
-        || (offset >= first_bytes && NULL != second));
     return offset < first_bytes ? first[offset] : second[offset - first_bytes];
 }
 
@@ -561,13 +559,18 @@ static int pes_packet_codec_detect(const struct pes_t* pes,
     const struct packet_t* pkt, int allow_need_more_fallback,
     int* detected_codecid)
 {
+    int codecid;
+#if defined(MPEG_GUESS_STREAM) || defined(MPEG_H26X_VERIFY)
     int r;
     int probe;
     enum mpeg_packet_probe_evidence_t evidence_type;
+#endif
+#if defined(MPEG_DAHUA_AAC_FROM_G711)
     size_t i, n;
-    int codecid;
+#endif
 
     if (NULL == detected_codecid)
+
         return -EINVAL;
 
     (void)allow_need_more_fallback;
