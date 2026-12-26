@@ -739,7 +739,13 @@ int pes_packet(struct packet_t* pkt, struct pes_t* pes, const void* data, size_t
     // merge buffer
     r = mpeg_packet_append(pkt, data, size);
     if (0 != r)
+    {
+        // no picture found in all pending data, drop it to recover from later data
+        if (mpeg_packet_is_mpeg12_video(pes->codecid))
+            pes_packet_discontinuity(pkt);
         return r;
+    }
+
 
     if (PSI_STREAM_H264 == pending_codecid
         || PSI_STREAM_H265 == pending_codecid

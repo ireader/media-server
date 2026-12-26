@@ -1648,7 +1648,14 @@ static void mpeg_packet_size_limit_test()
         0, mpeg_packet_onpacket, &ctx);
     assert(-EINVAL == r);
     assert(1 == consume);
-    assert(input.size() == ctx.pes.pkt.size);
+
+    // recover once the stream has pictures again
+    std::string first = mpeg_packet_test_sequence(PSI_STREAM_MPEG1);
+    first += mpeg_packet_test_picture(1);
+    mpeg_packet_test_input(&ctx, first, 1, 12600);
+    mpeg_packet_test_input(&ctx, mpeg_packet_test_picture(2), 1, 16200);
+    assert(1 == ctx.outputs.size());
+    assert(first == ctx.outputs[0].data);
 
     mpeg_packet_test_destroy(&ctx);
 }
