@@ -3997,7 +3997,8 @@ static void mpeg1_pes_header_fragment_test()
         PTS_NO_VALUE, PTS_NO_VALUE, payload_bytes);
     mpeg1_pes_header_fragment_case(mpeg1_pes_header_make(1, 0,
         MPEG1_PES_PTS, pts, dts, payload_bytes),
-        pts, PTS_NO_VALUE, payload_bytes);
+        pts, pts, payload_bytes);
+
     mpeg1_pes_header_fragment_case(mpeg1_pes_header_make(0, 1,
         MPEG1_PES_PTS_DTS, pts, dts, payload_bytes),
         pts, dts, payload_bytes);
