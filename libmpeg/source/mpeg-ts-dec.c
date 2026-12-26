@@ -212,8 +212,9 @@ static int ts_demuxer_read_pes_header(struct pes_t* pes,
 
 	if (0 == state->header_bytes && bytes >= PES_HEADER_MIN_SIZE)
 	{
-		// Keep the normal path copy-free; only split headers use the cache.
-		// 正常路径直接解析，只有跨包的 PES 头才进入缓存。
+		// Parse in place; only split headers are assembled in the cache.
+		// 正常路径直接解析，只有跨包的 PES 头才在缓存中拼接。
+
 		length = PES_HEADER_MIN_SIZE + data[8];
 		if (bytes >= length)
 		{
@@ -336,8 +337,6 @@ int ts_demuxer_input(struct ts_demuxer_t* ts, const uint8_t* data, size_t bytes)
 	size_t consume, payload;
 	unsigned int count, ver;
     struct ts_packet_header_t pkhd;
-	struct pes_t* error_pes;
-	struct ts_pes_state_t* error_state;
 
 	// 2.4.3 Specification of the transport stream syntax and semantics
 	// Transport stream packets shall be 188 bytes long.
@@ -388,32 +387,11 @@ int ts_demuxer_input(struct ts_demuxer_t* ts, const uint8_t* data, size_t bytes)
 		}
 	}
 
-	error_pes = NULL;
-	if (pkhd.transport_error_indicator || pkhd.adaptation.discontinuity_indicator)
-	{
-		error_pes = ts_demuxer_find_pes(ts, PID, &error_state);
-		if (error_pes)
-		{
-			if (pkhd.transport_error_indicator)
-			{
-				error_pes->flags |= MPEG_FLAG_PACKET_CORRUPT | MPEG_FLAG_PACKET_LOST;
-				pes_packet_discontinuity(&error_pes->pkt);
-				ts_demuxer_reset_pes_header(error_state);
-			}
-			else
-			{
-				error_pes->flags |= MPEG_FLAG_PACKET_CORRUPT
-					| MPEG_FLAG_PACKET_LOST;
-				pes_packet_discontinuity(&error_pes->pkt);
-				if (error_state->header_bytes > 0)
-					ts_demuxer_reset_pes_header(error_state);
-				error_state->have_payload_cc = 0;
-			}
-		}
-	}
-
 	if (pkhd.transport_error_indicator)
+	{
+		ts_demuxer_discard_error_packet(ts, PID);
 		return 0; // discard payload with uncorrectable transport errors
+	}
 
 	if (0x02 & pkhd.adaptation_field_control)
 	{
@@ -464,9 +442,14 @@ int ts_demuxer_input(struct ts_demuxer_t* ts, const uint8_t* data, size_t bytes)
 						if (PID != pes->pid)
                             continue;
 
+						// A duplicate packet repeats the previous payload. The same counter with a new
+						// PES header is the first packet of another segment, it must be kept.
+						// 重复包的载荷与上一包相同；计数相同但 PES 头不同，说明是另一个切片的首包，不能丢弃。
 						if (!pkhd.adaptation.discontinuity_indicator
 							&& state->have_payload_cc
-							&& state->payload_cc == (uint8_t)pkhd.continuity_counter)
+							&& state->payload_cc == (uint8_t)pkhd.continuity_counter
+							&& (!pkhd.payload_unit_start_indicator
+								|| 0 == memcmp(state->header, data + i, bytes - i)))
 							return 0;
 
 						if (state->have_payload_cc
@@ -474,18 +457,23 @@ int ts_demuxer_input(struct ts_demuxer_t* ts, const uint8_t* data, size_t bytes)
 								!= (uint8_t)pkhd.continuity_counter)
 							{
 								pes->flags |= MPEG_FLAG_PACKET_CORRUPT | MPEG_FLAG_PACKET_LOST;
-								pes_packet_discontinuity(&pes->pkt);
-								if (!pkhd.payload_unit_start_indicator
-									&& state->header_bytes > 0)
-									ts_demuxer_reset_pes_header(state);
-								else if (!pkhd.payload_unit_start_indicator
-									&& state->have_header
-									&& PES_PAYLOAD_UNBOUNDED != state->payload_remaining)
+								// The counter may restart with a new segment (e.g. HLS). The pending data
+								// belongs to the previous PES then, so only drop it in the middle of a PES.
+								// 切换切片（如 HLS）时计数会重新开始，此时缓存的是上一个完整的 PES，
+								// 只有在 PES 中间丢包时才丢弃缓存。
+								if (!pkhd.payload_unit_start_indicator)
 								{
-									// Lost payload makes the finite PES boundary unknown.
-									// 载荷丢失后无法再确定有限 PES 的精确结束位置。
-									state->payload_remaining = PES_PAYLOAD_UNBOUNDED;
-									pes->len = 0;
+									pes_packet_discontinuity(&pes->pkt);
+									if (state->header_bytes > 0)
+										ts_demuxer_reset_pes_header(state);
+									else if (state->have_header
+										&& PES_PAYLOAD_UNBOUNDED != state->payload_remaining)
+									{
+										// Lost payload makes the finite PES boundary unknown.
+										// 载荷丢失后无法再确定有限 PES 的精确结束位置。
+										state->payload_remaining = PES_PAYLOAD_UNBOUNDED;
+										pes->len = 0;
+									}
 								}
 							}
 							state->payload_cc = (uint8_t)pkhd.continuity_counter;
@@ -502,6 +490,8 @@ int ts_demuxer_input(struct ts_demuxer_t* ts, const uint8_t* data, size_t bytes)
 									pes_packet_discontinuity(&pes->pkt);
 								}
 								ts_demuxer_reset_pes_header(state);
+								assert(bytes - i <= sizeof(state->header));
+								memcpy(state->header, data + i, bytes - i); // for duplicate packet check
 							}
 
 							if (pkhd.payload_unit_start_indicator
