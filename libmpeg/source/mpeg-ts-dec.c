@@ -52,11 +52,13 @@ static uint32_t adaptation_filed_read(struct ts_adaptation_field_t *adp, const u
 		adp->transport_private_data_flag = (data[i] >> 1) & 0x01;
 		adp->adaptation_field_extension_flag = (data[i] >> 0) & 0x01;
 		i++;
+		// The payload offset only depends on adaptation_field_length, ignore invalid optional fields.
+		// 载荷位置只由 adaptation_field_length 决定，可选字段有错时忽略即可。
 		required = (adp->PCR_flag ? 6 : 0)
 			+ (adp->OPCR_flag ? 6 : 0)
 			+ (adp->splicing_point_flag ? 1 : 0);
 		if (i + required > end)
-			return 0;
+			return end;
 
 		if(adp->PCR_flag)
 		{
@@ -82,21 +84,21 @@ static uint32_t adaptation_filed_read(struct ts_adaptation_field_t *adp, const u
 		if(adp->transport_private_data_flag)
 		{
 			if (i + 1 > end)
-				return 0;
+				return end;
 			adp->transport_private_data_length = data[i++];
 			if (i + adp->transport_private_data_length > end)
-				return 0;
+				return end;
 			i += adp->transport_private_data_length;
 		}
 
 		if(adp->adaptation_field_extension_flag)
 		{
 			if (i + 1 > end)
-				return 0;
+				return end;
 			//uint8_t reserved;
 			adp->adaptation_field_extension_length = data[i++];
 			if (i + adp->adaptation_field_extension_length > end)
-				return 0;
+				return end;
 			extension_end = i + adp->adaptation_field_extension_length;
 			if (i == extension_end)
 				return end;
@@ -110,7 +112,7 @@ static uint32_t adaptation_filed_read(struct ts_adaptation_field_t *adp, const u
 				+ (adp->piecewise_rate_flag ? 3 : 0)
 				+ (adp->seamless_splice_flag ? 5 : 0);
 			if (i + required > extension_end)
-				return 0;
+				return end;
 			if(adp->ltw_flag)
 			{
 //				uint8_t ltw_valid_flag = (data[i] >> 7) & 0x01;
@@ -356,11 +358,13 @@ int ts_demuxer_input(struct ts_demuxer_t* ts, const uint8_t* data, size_t bytes)
 	pkhd.transport_scrambling_control = (data[3] >> 6) & 0x03;
 	pkhd.adaptation_field_control = (data[3] >> 4) & 0x03;
 	pkhd.continuity_counter = data[3] & 0x0F;
-	if (0 == pkhd.adaptation_field_control)
+	if (pkhd.transport_error_indicator)
 	{
 		ts_demuxer_discard_error_packet(ts, PID);
-		return 0;
+		return 0; // discard payload with uncorrectable transport errors
 	}
+	if (0 == pkhd.adaptation_field_control)
+		return 0; // reserved, discard this packet only
 
 //	printf("-----------------------------------------------\n");
 //	printf("PID[%u]: Error: %u, Start:%u, Priority:%u, Scrambler:%u, AF: %u, CC: %u\n", PID, pkhd.transport_error_indicator, pkhd.payload_unit_start_indicator, pkhd.transport_priority, pkhd.transport_scrambling_control, pkhd.adaptation_field_control, pkhd.continuity_counter);
@@ -370,17 +374,8 @@ int ts_demuxer_input(struct ts_demuxer_t* ts, const uint8_t* data, size_t bytes)
 	{
 		j = adaptation_filed_read(&pkhd.adaptation, data + 4, bytes - 4);
 		if (0 == j)
-		{
-			ts_demuxer_discard_error_packet(ts, PID);
-			return 0;
-		}
+			return 0; // ignore
 		i += j;
-		if ((0x02 == pkhd.adaptation_field_control && i != bytes)
-			|| (0x03 == pkhd.adaptation_field_control && i >= bytes))
-		{
-			ts_demuxer_discard_error_packet(ts, PID);
-			return 0;
-		}
 
 		if(pkhd.adaptation.adaptation_field_length > 0 && pkhd.adaptation.PCR_flag)
 		{
@@ -388,12 +383,6 @@ int ts_demuxer_input(struct ts_demuxer_t* ts, const uint8_t* data, size_t bytes)
 			//t = pkhd.adaptation.program_clock_reference_base / 90L; // ms;
 			//printf("pcr: %02d:%02d:%02d.%03d - %" PRId64 "/%u\n", (int)(t / 3600000), (int)(t % 3600000)/60000, (int)((t/1000) % 60), (int)(t % 1000), pkhd.adaptation.program_clock_reference_base, pkhd.adaptation.program_clock_reference_extension);
 		}
-	}
-
-	if (pkhd.transport_error_indicator)
-	{
-		ts_demuxer_discard_error_packet(ts, PID);
-		return 0; // discard payload with uncorrectable transport errors
 	}
 
 	if (0x02 & pkhd.adaptation_field_control)
