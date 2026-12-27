@@ -216,7 +216,6 @@ static int ts_demuxer_read_pes_header(struct pes_t* pes,
 	{
 		// Parse in place; only split headers are assembled in the cache.
 		// 正常路径直接解析，只有跨包的 PES 头才在缓存中拼接。
-
 		length = PES_HEADER_MIN_SIZE + data[8];
 		if (bytes >= length)
 		{
@@ -264,14 +263,16 @@ static int ts_demuxer_read_pes_header(struct pes_t* pes,
 		return MPEG_ERROR_INVALID_DATA;
 
 	state->header_bytes = 0;
-	// A zero PES_packet_length extends to the next PUSI. So does every video PES,
-	// its length is often wrong, e.g. truncated to 16 bits for frames over 64KB.
-	// PES_packet_length 为零时，当前 PES 持续到下一个 PUSI。视频的长度经常不准
-	// (如超过 64KB 的帧仍填 16 位长度)，同样以下一个 PUSI 为界。
-	state->payload_remaining = 0 == packet_length || mpeg_stream_type_video(pes->codecid)
-
-		? PES_PAYLOAD_UNBOUNDED
-		: pes->len;
+	state->payload_remaining = pes->len;
+	// The length of video is often wrong, e.g. truncated to 16 bits for frames over 64KB,
+	// so it extends to the next PUSI, like a PES without length.
+	// 视频的长度经常不准(如超过 64KB 的帧仍填 16 位长度)，因此和未填长度的 PES 一样持续到下一个 PUSI。
+	if (0 == packet_length || PES_SID_VIDEO == pes->sid || mpeg_stream_type_video(pes->codecid))
+	{
+		state->payload_remaining = PES_PAYLOAD_UNBOUNDED;
+		if (PES_SID_VIDEO != pes->sid)
+			pes->len = 0; // pes_packet checks the length of any other stream id
+	}
 	state->payload_start = 1;
 	state->have_header = 1;
 	return MPEG_ERROR_OK;
@@ -458,14 +459,6 @@ int ts_demuxer_input(struct ts_demuxer_t* ts, const uint8_t* data, size_t bytes)
 									pes_packet_discontinuity(&pes->pkt);
 									if (state->header_bytes > 0)
 										ts_demuxer_reset_pes_header(state);
-									else if (state->have_header
-										&& PES_PAYLOAD_UNBOUNDED != state->payload_remaining)
-									{
-										// Lost payload makes the finite PES boundary unknown.
-										// 载荷丢失后无法再确定有限 PES 的精确结束位置。
-										state->payload_remaining = PES_PAYLOAD_UNBOUNDED;
-										pes->len = 0;
-									}
 								}
 							}
 							state->payload_cc = (uint8_t)pkhd.continuity_counter;

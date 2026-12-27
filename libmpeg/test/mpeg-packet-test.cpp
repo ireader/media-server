@@ -3099,16 +3099,25 @@ static void mpeg_ts_packet_unbounded_pes_test()
 }
 
 // PES_packet_length of video is often wrong, frames must be split by PUSI only.
-// For audio a length that is too large must not drop the frame either.
+// Other streams end by the length, but a length that is too large must not drop the frame.
 static void mpeg_ts_packet_wrong_pes_length_test()
 {
-    static const int codecs[] = {
-        PSI_STREAM_H264, PSI_STREAM_H265, PSI_STREAM_H266,
-        PSI_STREAM_MPEG1, PSI_STREAM_MPEG2, PSI_STREAM_MPEG4, PSI_STREAM_AAC,
-    };
-    for (size_t n = 0; n < sizeof(codecs) / sizeof(codecs[0]); ++n)
+    static const struct
     {
-        const int codecid = codecs[n];
+        int codecid;
+        int sid; // 0: set by the muxer
+        int by_length;
+    } streams[] = {
+        { PSI_STREAM_H264, 0, 0 }, { PSI_STREAM_H265, 0, 0 }, { PSI_STREAM_H266, 0, 0 },
+        { PSI_STREAM_MPEG1, 0, 0 }, { PSI_STREAM_MPEG2, 0, 0 },
+        { PSI_STREAM_MPEG4, 0, 0 }, { PSI_STREAM_MPEG4, PES_SID_VIDEO + 1, 0 },
+        { PSI_STREAM_VP9, PES_SID_VIDEO, 0 }, { PSI_STREAM_VP9, PES_SID_PRIVATE_1, 0 },
+        { PSI_STREAM_JPEG_2000, PES_SID_VIDEO, 0 }, { PSI_STREAM_JPEG_2000, PES_SID_PRIVATE_1, 1 },
+        { PSI_STREAM_AAC, 0, 1 },
+    };
+    for (size_t n = 0; n < sizeof(streams) / sizeof(streams[0]); ++n)
+    {
+        const int codecid = streams[n].codecid;
         struct mpeg_ts_func_t func;
         struct mpeg_ps_packet_test_t mux;
         memset(&func, 0, sizeof(func));
@@ -3126,20 +3135,19 @@ static void mpeg_ts_packet_wrong_pes_length_test()
             std::string frame;
             if (PSI_STREAM_MPEG1 == codecid || PSI_STREAM_MPEG2 == codecid)
                 frame = mpeg_packet_test_picture(0 == i ? 1 : 2) + mpeg_packet_test_slice();
-            else if (PSI_STREAM_MPEG4 == codecid || PSI_STREAM_AAC == codecid)
-                frame = std::string(16, (char)(0x11 + i));
-            else
+            else if (PSI_STREAM_H264 == codecid || PSI_STREAM_H265 == codecid || PSI_STREAM_H266 == codecid)
                 frame = mpeg_packet_test_h26x_access_unit(codecid, 0 == i, 16);
+            else
+                frame = std::string(16, (char)(0x11 + i));
             frame.append(600, (char)(0x11 + i));
             assert(0 == mpeg_ts_write(muxer, stream, 0 == i ? MPEG_FLAG_IDR_FRAME : 0,
                 9000 + i * 3600, 9000 + i * 3600, frame.data(), frame.size()));
         }
         assert(0 == mpeg_ts_destroy(muxer));
 
-        static const int lengths[] = { 0 /* unchanged */, 6, 0xFFFF, -300 };
-        const size_t count = PSI_STREAM_AAC == codecid ? 3 : sizeof(lengths) / sizeof(lengths[0]);
+        static const int offsets[] = { 0, 6, 0xFFFF, -0xFFFF, -300 }; // clamped to [0, 0xFFFF]
         std::vector<mpeg_packet_output_t> expected;
-        for (size_t k = 0; k < count; ++k)
+        for (size_t k = 0; k < sizeof(offsets) / sizeof(offsets[0]); ++k)
         {
             std::string input = mux.data;
             for (size_t i = 0; i < input.size(); i += 188)
@@ -3149,9 +3157,10 @@ static void mpeg_ts_packet_wrong_pes_length_test()
                 if (stream != pid || 0 == (packet[1] & 0x40))
                     continue;
                 uint8_t* length = packet + mpeg_ts_payload_offset(packet) + 4;
-                int value = 0xFFFF == lengths[k] ? 0xFFFF
-                    : ((length[0] << 8) | length[1]) + lengths[k];
-                assert(value > 0);
+                if (0 != streams[n].sid)
+                    length[-1] = (uint8_t)streams[n].sid;
+                int value = ((length[0] << 8) | length[1]) + offsets[k];
+                value = value < 0 ? 0 : (value > 0xFFFF ? 0xFFFF : value);
                 length[0] = (uint8_t)(value >> 8);
                 length[1] = (uint8_t)value;
             }
@@ -3167,12 +3176,13 @@ static void mpeg_ts_packet_wrong_pes_length_test()
 
             if (0 == k)
                 expected = ctx.outputs;
-            // the last frame may be still waiting for the next PUSI
-            assert(ctx.outputs.size() >= 3);
-            for (size_t i = 0; i < 3; ++i)
-
+            // a frame ends when its length is reached, otherwise it waits for the next PUSI
+            const bool ended = streams[n].by_length && (0 == offsets[k] || -300 == offsets[k]);
+            assert((ended ? 4 : 3) == ctx.outputs.size());
+            for (size_t i = 0; i < ctx.outputs.size(); ++i)
             {
-                assert(expected[i].data == ctx.outputs[i].data);
+                size_t bytes = expected[i].data.size() - (ended ? -offsets[k] : 0);
+                assert(expected[i].data.substr(0, bytes) == ctx.outputs[i].data);
                 assert(expected[i].pts == ctx.outputs[i].pts);
             }
         }
