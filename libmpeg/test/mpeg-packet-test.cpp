@@ -1450,6 +1450,30 @@ static void mpeg_packet_reserved_h264_chunks_test()
     mpeg_packet_test_destroy(&ctx);
 }
 
+// The codec is detected with a later PES, the corrupted data may be in the previous one.
+static void mpeg_packet_reserved_h264_corrupt_test()
+{
+    static const char pack[] = { 0x00, 0x00, 0x01, (char)0xBA };
+    struct mpeg_packet_test_t ctx;
+    mpeg_packet_test_init(&ctx);
+    ctx.pes.sid = PES_SID_VIDEO;
+    ctx.pes.codecid = PSI_STREAM_RESERVED;
+    ctx.expected_codecid = PSI_STREAM_H264;
+    std::string data = mpeg_packet_test_h264_nal(0x67) + mpeg_packet_test_h264_nal(0x68)
+        + mpeg_packet_test_h26x_access_unit(PSI_STREAM_H264, 1, 64)
+        + std::string(pack, sizeof(pack)) + std::string(64, (char)0x55);
+    mpeg_packet_test_input(&ctx, data, 1, 9000);
+    for (int i = 1; i < 5; ++i)
+        mpeg_packet_test_input(&ctx, mpeg_packet_test_h26x_access_unit(PSI_STREAM_H264, 1 == i % 2, 64),
+            1, 9000 + i * 3600);
+    assert(PSI_STREAM_H264 == ctx.pes.codecid);
+    // the corrupted frame and the one that reveals the codec are dropped, the last one is pending
+    assert(2 == ctx.outputs.size());
+    assert(9000 + 2 * 3600 == ctx.outputs[0].pts);
+    assert(9000 + 3 * 3600 == ctx.outputs[1].pts);
+    mpeg_packet_test_destroy(&ctx);
+}
+
 static void mpeg_packet_reserved_h264_append_failure_atomic_test()
 {
     struct mpeg_packet_test_t ctx;
@@ -4165,6 +4189,7 @@ extern "C" void mpeg_packet_test(void)
     mpeg_packet_reserved_mpeg12_handler_error_test();
     mpeg_packet_reserved_h264_and_mpeg4_test();
     mpeg_packet_reserved_h264_chunks_test();
+    mpeg_packet_reserved_h264_corrupt_test();
     mpeg_packet_reserved_h264_append_failure_atomic_test();
     mpeg_packet_codecid_transition_test();
     mpeg_packet_size_limit_test();
