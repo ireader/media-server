@@ -3790,32 +3790,46 @@ static void mpeg_ts_packet_invalid_adaptation_field_test()
 // The payload must be used even if an optional adaptation field is invalid.
 static void mpeg_ts_packet_invalid_optional_field_test()
 {
-    struct mpeg_ts_func_t func;
-    struct mpeg_ps_packet_test_t ctx;
-    memset(&func, 0, sizeof(func));
-    func.alloc = mpeg_ps_packet_alloc;
-    func.free = mpeg_ps_packet_free;
-    func.write = mpeg_ts_packet_write;
-    ctx.handler_result = 0;
-
-    void* muxer = mpeg_ts_create(&func, &ctx);
-    assert(NULL != muxer);
-    int stream = mpeg_ts_add_stream(muxer, PSI_STREAM_AAC, NULL, 0);
-    assert(stream > 0);
-    std::string frame(16, (char)0x11);
-    assert(0 == mpeg_ts_write(muxer, stream, 0, 9000, 9000, frame.data(), frame.size()));
-    assert(0 == mpeg_ts_destroy(muxer));
-
-    const size_t pusi = mpeg_ts_find_pusi_packet(ctx.data, 0, ctx.data.size(), stream);
-    const uint8_t flags[] = { 0x02 /* private data */, 0x01 /* extension */ };
-    for (size_t n = 0; n < sizeof(flags); ++n)
+    static const struct
     {
-        uint8_t* packet = (uint8_t*)&ctx.data[pusi];
-        assert(0x30 == (packet[3] & 0x30) && packet[4] > 16);
-        packet[5] = flags[n];
-        packet[6] = 0xFF; // length
+        uint8_t length; // adaptation_field_length
+        uint8_t data[3];
+    } fields[] = {
+        { 1, { 0x10 /* PCR */ } },
+        { 1, { 0x02 /* private data */ } },
+        { 2, { 0x02, 0xFF /* private data length */ } },
+        { 1, { 0x01 /* extension */ } },
+        { 2, { 0x01, 0xFF /* extension length */ } },
+        { 2, { 0x01, 0x00 } },
+        { 3, { 0x01, 0x01, 0x80 /* ltw */ } },
+    };
+    for (size_t n = 0; n < sizeof(fields) / sizeof(fields[0]); ++n)
+    {
+        struct mpeg_ts_func_t func;
+        struct mpeg_ps_packet_test_t ctx;
+        memset(&func, 0, sizeof(func));
+        func.alloc = mpeg_ps_packet_alloc;
+        func.free = mpeg_ps_packet_free;
+        func.write = mpeg_ts_packet_write;
+        ctx.handler_result = 0;
 
-        ctx.outputs.clear();
+        void* muxer = mpeg_ts_create(&func, &ctx);
+        assert(NULL != muxer);
+        int stream = mpeg_ts_add_stream(muxer, PSI_STREAM_AAC, NULL, 0);
+        assert(stream > 0);
+        // the PES fills the packet
+        std::string frame(183 - fields[n].length - 14 /* PES header */, (char)0x11);
+        assert(0 == mpeg_ts_write(muxer, stream, 0, 9000, 9000, frame.data(), frame.size()));
+        assert(0 == mpeg_ts_destroy(muxer));
+
+        const size_t pusi = mpeg_ts_find_pusi_packet(ctx.data, 0, ctx.data.size(), stream);
+        std::string pes = mpeg_ts_collect_pid_payload(ctx.data, pusi, ctx.data.size(), stream);
+        assert(pes.size() == size_t(183 - fields[n].length));
+        std::string packet = mpeg_ts_make_packet(stream, 0, 1, pes.data(), pes.size());
+        assert(fields[n].length == (uint8_t)packet[4]);
+        memcpy(&packet[5], fields[n].data, fields[n].length);
+        ctx.data.replace(pusi, std::string::npos, packet);
+
         struct ts_demuxer_t* demuxer = ts_demuxer_create(mpeg_ts_packet_onpacket_any, &ctx);
         assert(NULL != demuxer);
         for (size_t i = 0; i < ctx.data.size(); i += 188)

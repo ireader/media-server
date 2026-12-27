@@ -276,7 +276,6 @@ int pes_read_mpeg1_header(struct pes_t *pes, struct mpeg_bits_t* reader)
 		pes->pts = ((((uint64_t)v8 >> 1) & 0x07) << 30) | mpeg_bits_read30(reader);
 		pes->dts = pes->pts;
 	}
-
 	else if (0x30 == (0xF0 & v8))
 	{
 		pes->pts = ((((uint64_t)v8 >> 1) & 0x07) << 30) | mpeg_bits_read30(reader);

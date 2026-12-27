@@ -571,7 +571,6 @@ static int pes_packet_codec_detect(const struct pes_t* pes,
 #endif
 
     if (NULL == detected_codecid)
-
         return -EINVAL;
 
     (void)allow_need_more_fallback;
@@ -750,7 +749,6 @@ int pes_packet(struct packet_t* pkt, struct pes_t* pes, const void* data, size_t
         return r;
     }
 
-
     if (PSI_STREAM_H264 == pending_codecid
         || PSI_STREAM_H265 == pending_codecid
         || PSI_STREAM_H266 == pending_codecid)
@@ -798,5 +796,4 @@ int pes_packet(struct packet_t* pkt, struct pes_t* pes, const void* data, size_t
     }
 
     return r;
-
 }
