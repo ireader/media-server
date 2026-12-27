@@ -2201,6 +2201,36 @@ static void mpeg_ts_packet_duplicate_payload_test()
         assert(baseline.outputs[i].pts == actual.outputs[i].pts);
         assert(baseline.outputs[i].dts == actual.outputs[i].dts);
     }
+
+    // replace the second packet of the first PES with two packets of the same counter, the latter is
+    // a duplicate only if its payload has the same size and it is not discontinuous
+    static const int adaptation_flags[][2] = { { 0x00, 0x00 }, { -1 /* no adaptation field */, 0x00 }, { 0x00, 0x80 } };
+    size_t begin = mpeg_ts_find_pusi_packet(baseline_input, 0, baseline_input.size(), stream);
+    for (int k = 0; k < 3; ++k)
+    {
+        std::string packets;
+        for (int i = 0; i < 2; ++i)
+        {
+            std::string packet(188, (char)0x55);
+            packet[0] = 0x47;
+            packet[1] = (char)(stream >> 8);
+            packet[2] = (char)stream;
+            packet[3] = (char)((adaptation_flags[k][i] < 0 ? 0x10 : 0x30) | ((baseline_input[begin + 3] + 1) & 0x0F));
+            if (adaptation_flags[k][i] >= 0)
+            {
+                packet[4] = 1;
+                packet[5] = (char)adaptation_flags[k][i];
+            }
+            packets += packet;
+        }
+        std::string input = baseline_input;
+        input.replace(begin + 188, 188, packets);
+        struct mpeg_ps_packet_test_t ctx;
+        ctx.handler_result = 0;
+        mpeg_ts_demux_packets(input, &ctx);
+        assert(!ctx.outputs.empty());
+        assert((0 == k) == (0 == (ctx.outputs[0].flags & (MPEG_FLAG_PACKET_CORRUPT | MPEG_FLAG_PACKET_LOST))));
+    }
 }
 
 // The continuity_counter restarts with every segment when segments are played
@@ -2280,6 +2310,77 @@ static void mpeg_ts_packet_segment_restart_test()
                 assert(0 == (ctx.outputs[i].flags & MPEG_FLAG_PACKET_CORRUPT));
             }
         }
+    }
+}
+
+// The counter is the same as the previous packet after 15 packets lost, the damaged frame should be marked.
+static void mpeg_ts_packet_lost_15_packets_test()
+{
+    static const int codecs[] = {
+        PSI_STREAM_H264, PSI_STREAM_H265, PSI_STREAM_MPEG2, PSI_STREAM_AAC,
+    };
+    for (size_t n = 0; n < sizeof(codecs) / sizeof(codecs[0]); ++n)
+    {
+        const int codecid = codecs[n];
+        struct mpeg_ts_func_t func;
+        struct mpeg_ps_packet_test_t ctx;
+        memset(&func, 0, sizeof(func));
+        func.alloc = mpeg_ps_packet_alloc;
+        func.free = mpeg_ps_packet_free;
+        func.write = mpeg_ts_packet_write;
+        ctx.handler_result = 0;
+
+        void* muxer = mpeg_ts_create(&func, &ctx);
+        assert(NULL != muxer);
+        int stream = mpeg_ts_add_stream(muxer, codecid, NULL, 0);
+        assert(stream > 0);
+        std::vector<std::string> frames;
+        size_t second = 0;
+        for (int i = 0; i < 3; ++i)
+        {
+            std::string frame;
+            if (PSI_STREAM_MPEG2 == codecid)
+                frame = mpeg_packet_test_picture(1) + mpeg_packet_test_slice();
+            else if (PSI_STREAM_AAC != codecid)
+                frame = mpeg_packet_test_h26x_access_unit(codecid, 1, 16);
+            for (int m = 0; m < 5000; ++m)
+                frame.push_back((char)(0x11 + (m / 100 + i) % 200)); // no packet repeats the previous one
+            if (1 == i)
+                second = ctx.data.size();
+            assert(0 == mpeg_ts_write(muxer, stream, MPEG_FLAG_IDR_FRAME,
+                9000 + i * 3600, 9000 + i * 3600, frame.data(), frame.size()));
+            frames.push_back(frame);
+        }
+        assert(0 == mpeg_ts_destroy(muxer));
+
+        // lost in the middle of the second frame
+        size_t offset = mpeg_ts_find_pusi_packet(ctx.data, second, ctx.data.size(), stream) + 188 * 3;
+        for (size_t i = 0; i < 15; ++i)
+        {
+            const uint8_t* packet = (const uint8_t*)ctx.data.data() + offset + i * 188;
+            assert(stream == (((packet[1] << 8) | packet[2]) & 0x1FFF));
+            assert(0 == (packet[1] & 0x40));
+            (void)packet;
+        }
+        assert((ctx.data[offset - 188 + 3] & 0x0F) == (ctx.data[offset + 15 * 188 + 3] & 0x0F));
+        ctx.data.erase(offset, 15 * 188);
+
+        struct ts_demuxer_t* demuxer = ts_demuxer_create(mpeg_ts_packet_onpacket_any, &ctx);
+        assert(NULL != demuxer);
+        for (size_t i = 0; i < ctx.data.size(); i += 188)
+            assert(0 == ts_demuxer_input(demuxer, (const uint8_t*)ctx.data.data() + i, 188));
+        assert(0 == ts_demuxer_flush(demuxer));
+        assert(0 == ts_demuxer_destroy(demuxer));
+
+        size_t complete = 0;
+        for (size_t i = 0; i < ctx.outputs.size(); ++i)
+        {
+            if (0 != (ctx.outputs[i].flags & MPEG_FLAG_PACKET_CORRUPT))
+                continue;
+            assert(9000 == ctx.outputs[i].pts || 9000 + 2 * 3600 == ctx.outputs[i].pts);
+            ++complete;
+        }
+        assert(2 == complete);
     }
 }
 
@@ -4061,6 +4162,7 @@ extern "C" void mpeg_packet_test(void)
     mpeg_ts_packet_initial_cc_test();
     mpeg_ts_packet_duplicate_payload_test();
     mpeg_ts_packet_segment_restart_test();
+    mpeg_ts_packet_lost_15_packets_test();
     mpeg_ts_packet_wrong_pes_length_test();
     mpeg_ts_packet_invalid_optional_field_test();
     mpeg_ts_packet_adaptation_only_cc_test();

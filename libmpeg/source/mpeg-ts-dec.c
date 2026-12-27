@@ -434,14 +434,14 @@ int ts_demuxer_input(struct ts_demuxer_t* ts, const uint8_t* data, size_t bytes)
 						if (PID != pes->pid)
                             continue;
 
-						// A duplicate packet repeats the previous payload. The same counter with a new
-						// PES header is the first packet of another segment, it must be kept.
-						// 重复包的载荷与上一包相同；计数相同但 PES 头不同，说明是另一个切片的首包，不能丢弃。
+						// A duplicate packet repeats the previous payload. The same counter with another
+						// payload is a new segment or 15 lost packets, it must be kept.
+						// 重复包的载荷与上一包相同；计数相同但载荷不同，说明切换了切片或刚好丢了 15 个包，不能丢弃。
 						if (!pkhd.adaptation.discontinuity_indicator
 							&& state->have_payload_cc
 							&& state->payload_cc == (uint8_t)pkhd.continuity_counter
-							&& (!pkhd.payload_unit_start_indicator
-								|| 0 == memcmp(state->header, data + i, bytes - i)))
+							&& state->payload_bytes == bytes - i
+							&& 0 == memcmp(state->payload, data + i, bytes - i))
 							return 0;
 
 						if (state->have_payload_cc
@@ -470,13 +470,11 @@ int ts_demuxer_input(struct ts_demuxer_t* ts, const uint8_t* data, size_t bytes)
 							}
 							state->payload_cc = (uint8_t)pkhd.continuity_counter;
 							state->have_payload_cc = 1;
+							state->payload_bytes = (uint8_t)(bytes - i);
+							memcpy(state->payload, data + i, bytes - i);
 
 							if (pkhd.payload_unit_start_indicator)
-							{
 								ts_demuxer_reset_pes_header(state);
-								assert(bytes - i <= sizeof(state->header));
-								memcpy(state->header, data + i, bytes - i); // for duplicate packet check
-							}
 
 							if (pkhd.payload_unit_start_indicator
 								|| state->header_bytes > 0)

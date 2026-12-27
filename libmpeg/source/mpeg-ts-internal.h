@@ -66,6 +66,8 @@ struct ts_pes_state_t {
     uint8_t payload_start;
     uint8_t have_payload_cc;
     uint8_t payload_cc;
+    uint8_t payload_bytes;
+    uint8_t payload[184]; // payload of the last packet, for duplicate packet check
     uint8_t header[9 + 255];
 };
 
