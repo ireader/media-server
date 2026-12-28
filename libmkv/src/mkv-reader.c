@@ -149,14 +149,19 @@ static int ebml_value_parse_double(struct mkv_reader_t* reader, struct mkv_eleme
 static int ebml_value_parse_binary(struct mkv_reader_t* reader, struct mkv_element_node_t* node)
 {
 	struct ebml_binary_t* v;
+	void* ptr;
 	assert(node->parent);
 	v = (struct ebml_binary_t*)((uint8_t*)node->parent->ptr + node->e->offset);
 	assert(EBML_TYPE_STRING == node->e->type || EBML_TYPE_UTF8 == node->e->type || EBML_TYPE_BINARY == node->e->type);
+	if (node->size < 0 || (uint64_t)node->size >= SIZE_MAX)
+		return -EINVAL;
 
-	v->len = node->size;
-	v->ptr = malloc(node->size + 1);
-	if (!v->ptr)
+	ptr = malloc((size_t)node->size + 1);
+	if (!ptr)
 		return -ENOMEM;
+	free(v->ptr);
+	v->ptr = ptr;
+	v->len = (size_t)node->size;
 	((char*)v->ptr)[v->len] = 0;
 	mkv_buffer_read(&reader->io, v->ptr, v->len);
 	return mkv_buffer_error(&reader->io);
@@ -165,15 +170,20 @@ static int ebml_value_parse_binary(struct mkv_reader_t* reader, struct mkv_eleme
 static int ebml_value_parse_string(struct mkv_reader_t* reader, struct mkv_element_node_t* node)
 {
 	void** v;
+	void* ptr;
 	assert(node->parent);
 	v = (void**)((uint8_t*)node->parent->ptr + node->e->offset);
 	assert(EBML_TYPE_STRING == node->e->type || EBML_TYPE_UTF8 == node->e->type || EBML_TYPE_BINARY == node->e->type);
+	if (node->size < 0 || (uint64_t)node->size >= SIZE_MAX)
+		return -EINVAL;
 
-	*v = malloc(node->size + 1);
-	if (!*v)
+	ptr = malloc((size_t)node->size + 1);
+	if (!ptr)
 		return -ENOMEM;
+	free(*v);
+	*v = ptr;
 	((char*)*v)[node->size] = 0;
-	mkv_buffer_read(&reader->io, *v, node->size);
+	mkv_buffer_read(&reader->io, *v, (size_t)node->size);
 	return mkv_buffer_error(&reader->io);
 }
 
@@ -830,6 +840,10 @@ static int mkv_reader_open(mkv_reader_t* reader, struct mkv_element_t *elements,
 				memmove(&tree[level], node, sizeof(*node)); // for level skip
 				node = &tree[level++];
 			}
+			else if (node->size < 0)
+			{
+				return -1;
+			}
 
 			assert(level > 0);
 			if (e->parse)
@@ -922,7 +936,11 @@ mkv_reader_t* mkv_reader_create(const struct mkv_buffer_t* buffer, void* param)
 	reader->ebml.doc_type_read_version = 1;
 
 	// ignore file read error(for streaming file)
-	mkv_reader_open(reader, s_elements, sizeof(s_elements) / sizeof(s_elements[0]), 0);
+	if (mkv_reader_open(reader, s_elements, sizeof(s_elements) / sizeof(s_elements[0]), 0) < 0 && 0 == reader->io.error)
+	{
+		mkv_reader_destroy(reader);
+		return NULL;
+	}
 	if (0 != mkv_reader_build(reader))
 	{
 		mkv_reader_destroy(reader);
