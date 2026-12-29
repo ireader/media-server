@@ -18,9 +18,14 @@
 int mpeg_h264_find_nalu(const uint8_t* p, size_t bytes, size_t* leading)
 {
     size_t i;
-    // skip 3 bytes if p[i] isn't zero, the next 0x01 needs another two zeros
-    for (i = 2; i + 2 /*naltype + 1-data*/ < bytes; i += 0x00 != p[i] ? 3 : 1)
+    for (i = 2; i + 2 /*naltype + 1-data*/ < bytes; i++)
     {
+        if (p[i] > 0x01)
+        {
+            i += 2; // no start code at i, i+1, i+2
+            continue;
+        }
+
         if (0x01 != p[i] || 0x00 != p[i - 1] || 0x00 != p[i - 2])
             continue;
 
@@ -183,6 +188,8 @@ int mpeg_h26x_verify(const uint8_t* data, size_t bytes, int* codec)
         h26x[2][count] = (p[n+1] >> 3) & 0x1f; // h266
         h26x[3][count] = p[n]; // for mpeg4 vop_start_code
         h26x[4][count] = p[n+1]; // for mpeg4 vop_coding_type
+        if (0xB3 == p[n]) // MPEG-1/2 aspect_ratio + frame_rate, never 0. MPEG-4 group_of_vop: the next start code
+            h26x[4][count] = p + n + 4 < end ? p[n+4] : 0;
         ++count;
     }
 
@@ -239,7 +246,7 @@ int mpeg_h26x_verify(const uint8_t* data, size_t bytes, int* codec)
             return 0;
         }
 
-        sequence = 0xB3 == h26x[3][n] || (sequence && (0xB2 == h26x[3][n] || 0xB8 == h26x[3][n]));
+        sequence = (0xB3 == h26x[3][n] && 0 != h26x[4][n]) || (sequence && (0xB2 == h26x[3][n] || 0xB8 == h26x[3][n]));
     }
 
     return -1;

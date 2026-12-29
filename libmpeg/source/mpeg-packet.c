@@ -142,43 +142,6 @@ static int mpeg_packet_mpeg12(struct packet_t* pkt, const struct pes_t* pes, siz
     return 0;
 }
 
-static int mpeg_packet_mpeg12_input(struct packet_t* pkt, struct pes_t* pes, const void* data, size_t size, pes_packet_handler handler, void* param)
-{
-    int r;
-    if (pkt->codecid != pes->codecid)
-    {
-        mpeg_packet_reset(pkt); // codec changed
-        pkt->codecid = pes->codecid;
-    }
-
-    if (NULL == data)
-    {
-        // flush
-        r = MPEG12_PICTURE == pkt->mpeg12_state ? handler(param, pes->pn, pes->pid, pkt->codecid, pkt->flags, pkt->pts, pkt->dts, pkt->data, pkt->size) : 0;
-        mpeg_packet_reset(pkt);
-        return r;
-    }
-
-    r = mpeg_packet_append(pkt, data, size);
-    if (0 != r)
-    {
-        mpeg_packet_reset(pkt); // find next access unit from later data
-        return r;
-    }
-    return mpeg_packet_mpeg12(pkt, pes, size, handler, param);
-}
-
-/// The codec of the pending data is just detected
-static int mpeg_packet_mpeg12_detected(struct packet_t* pkt, const struct pes_t* pes, pes_packet_handler handler, void* param)
-{
-    struct pes_t previous;
-    previous = *pes;
-    previous.pts = pkt->pts;
-    previous.dts = pkt->dts;
-    previous.flags = pkt->flags;
-    return mpeg_packet_mpeg12(pkt, &previous, pkt->size, handler, param);
-}
-
 static int mpeg_packet_h264_h265_filter(uint16_t program, uint16_t stream, struct packet_t* pkt, const uint8_t* data, size_t size, pes_packet_handler handler, void* param)
 {
     int i;
@@ -204,6 +167,46 @@ static int mpeg_packet_h264_h265_filter(uint16_t program, uint16_t stream, struc
 
     // TODO: check size > 0 ???
     return handler(param, program, stream, pkt->codecid, pkt->flags, pkt->pts, pkt->dts, data + off + i, size - off - i);
+}
+
+/// Output the pending frame: end of stream or codec changed
+static int mpeg_packet_flush(struct packet_t* pkt, const struct pes_t* pes, pes_packet_handler handler, void* param)
+{
+    int r;
+    r = 0;
+    if (PSI_STREAM_H264 == pkt->codecid || PSI_STREAM_H265 == pkt->codecid || PSI_STREAM_H266 == pkt->codecid)
+    {
+        pkt->flags |= 1 == pkt->vcl ? MPEG_FLAG_IDR_FRAME : 0;
+        if (pkt->vcl > 0)
+            r = mpeg_packet_h264_h265_filter(pes->pn, pes->pid, pkt, pkt->data, pkt->size, handler, param);
+    }
+    else if (pkt->size > 0 && (MPEG12_PICTURE == pkt->mpeg12_state || !mpeg_packet_is_mpeg12(pkt->codecid)))
+    {
+        r = handler(param, pes->pn, pes->pid, pkt->codecid, pkt->flags, pkt->pts, pkt->dts, pkt->data, pkt->size);
+    }
+
+    mpeg_packet_reset(pkt);
+    return r;
+}
+
+static int mpeg_packet_mpeg12_input(struct packet_t* pkt, struct pes_t* pes, const void* data, size_t size, pes_packet_handler handler, void* param)
+{
+    int r;
+    if (NULL == data || pkt->codecid != pes->codecid)
+    {
+        r = mpeg_packet_flush(pkt, pes, handler, param);
+        pkt->codecid = pes->codecid;
+        if (NULL == data || 0 != r)
+            return r;
+    }
+
+    r = mpeg_packet_append(pkt, data, size);
+    if (0 != r)
+    {
+        mpeg_packet_reset(pkt); // find next access unit from later data
+        return r;
+    }
+    return mpeg_packet_mpeg12(pkt, pes, size, handler, param);
 }
 
 // @param[out] consume used of new append data
@@ -241,9 +244,9 @@ static int mpeg_packet_h26x(struct packet_t* pkt, const struct pes_t* pes, size_
             // video data contain 00 00 01 BA
             // maybe previous packet data lost
             // r == 0: previous packet lost, new start code find
-            // r < 0: it begins before the input data, e.g. in the previous PES whose codec is just detected
+            // r < 0: it begins before the input data(the codec is just detected), find the next one in the input data
             r = (p + n - pkt->data) - (pkt->size - *consume);
-            *consume = (r < 0 || r > *consume) ? *consume : r;
+            *consume = r < 0 ? 0 : (r > *consume ? *consume : r);
             pkt->flags |= MPEG_FLAG_PACKET_CORRUPT;
             pkt->size = 0; // clear
             pkt->vcl = 0;
@@ -273,7 +276,8 @@ static int mpeg_packet_h26x(struct packet_t* pkt, const struct pes_t* pes, size_
     else
     {
         // the frame has VCL already, the new PES maybe belongs to the next frame(its start code is incomplete)
-        pkt->flags |= pes->flags & MPEG_FLAG_PACKET_CORRUPT;
+        if (MPEG_FLAG_PACKET_CORRUPT & pes->flags)
+            pkt->flags |= pes->flags & (MPEG_FLAG_PACKET_LOST | MPEG_FLAG_PACKET_CORRUPT);
     }
 //    assert(0 == find(p, end - p)); // start with AUD
 
@@ -296,6 +300,20 @@ static int mpeg_packet_h26x(struct packet_t* pkt, const struct pes_t* pes, size_
     }
 
     return 0;
+}
+
+/// The codec of the pending data is just detected, it has its own timestamp and flags
+static int mpeg_packet_detected(struct packet_t* pkt, const struct pes_t* pes, pes_packet_handler handler, void* param)
+{
+    size_t consume;
+    struct pes_t previous;
+    previous = *pes;
+    previous.pts = pkt->pts;
+    previous.dts = pkt->dts;
+    previous.flags = pkt->flags;
+    consume = pkt->size;
+    return mpeg_packet_is_mpeg12(pes->codecid) ? mpeg_packet_mpeg12(pkt, &previous, pkt->size, handler, param)
+        : mpeg_packet_h26x(pkt, &previous, pkt->size, &consume, handler, param);
 }
 
 static void pes_packet_codec_verify(struct pes_t* pes, struct packet_t* pkt)
@@ -331,16 +349,16 @@ static void pes_packet_codec_verify(struct pes_t* pes, struct packet_t* pkt)
 int pes_packet(struct packet_t* pkt, struct pes_t* pes, const void* data, size_t size, size_t* consume, int start, pes_packet_handler handler, void* param)
 {
     int r;
-    size_t total;
 
-    total = size;
     *consume = size; // all saved
     if (mpeg_packet_is_mpeg12(pes->codecid))
         return mpeg_packet_mpeg12_input(pkt, pes, data, size, handler, param);
     if (mpeg_packet_is_mpeg12(pkt->codecid))
     {
-        mpeg_packet_reset(pkt); // codec changed
+        r = mpeg_packet_flush(pkt, pes, handler, param); // codec changed
         pkt->codecid = PSI_STREAM_RESERVED;
+        if (0 != r)
+            return r;
     }
 
     // use timestamp to split packet
@@ -354,7 +372,7 @@ int pes_packet(struct packet_t* pkt, struct pes_t* pes, const void* data, size_t
 
         if (mpeg_packet_is_mpeg12(pes->codecid))
         {
-            r = mpeg_packet_mpeg12_detected(pkt, pes, handler, param);
+            r = mpeg_packet_detected(pkt, pes, handler, param);
             return 0 == r ? mpeg_packet_mpeg12_input(pkt, pes, data, size, handler, param) : r;
         }
 
@@ -369,7 +387,9 @@ int pes_packet(struct packet_t* pkt, struct pes_t* pes, const void* data, size_t
         else
         {
             pkt->codecid = pes->codecid; // update previous packet codec id
-            total += pkt->size; // find nalu vcl
+            r = mpeg_packet_detected(pkt, pes, handler, param); // find nalu vcl
+            if (0 != r)
+                return r;
         }
     }
 
@@ -383,7 +403,7 @@ int pes_packet(struct packet_t* pkt, struct pes_t* pes, const void* data, size_t
 
     if (PSI_STREAM_H264 == pes->codecid || PSI_STREAM_H265 == pes->codecid || PSI_STREAM_H266 == pes->codecid)
     {
-        return mpeg_packet_h26x(pkt, pes, total, consume, handler, param);
+        return mpeg_packet_h26x(pkt, pes, size, consume, handler, param);
     }
     else
     {
@@ -406,7 +426,7 @@ int pes_packet(struct packet_t* pkt, struct pes_t* pes, const void* data, size_t
             if (PSI_STREAM_H264 == pes->codecid || PSI_STREAM_H265 == pes->codecid || PSI_STREAM_H266 == pes->codecid)
                 return mpeg_packet_h26x(pkt, pes, pkt->size, consume, handler, param); // nothing has been scanned yet
             if (mpeg_packet_is_mpeg12(pes->codecid))
-                return mpeg_packet_mpeg12_detected(pkt, pes, handler, param);
+                return mpeg_packet_detected(pkt, pes, handler, param);
 
             r = handler(param, pes->pn, pes->pid, pkt->codecid, pkt->flags, pkt->pts, pkt->dts, pes->pkt.data, pes->len);
             pkt->size = 0; // new packet start
