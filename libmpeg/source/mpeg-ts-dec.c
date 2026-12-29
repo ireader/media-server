@@ -30,10 +30,21 @@ static uint32_t adaptation_filed_read(struct ts_adaptation_field_t *adp, const u
 	// 2.4.3.4 Adaptation field
 	// Table 2-6
 	uint32_t i = 0;
-	uint32_t j = 0;
+	uint32_t end = 0;
+	uint32_t ext_end = 0;
 
 	assert(bytes <= TS_PACKET_SIZE);
+	if (bytes < 1)
+		return 0;
+
 	adp->adaptation_field_length = data[i++];
+	end = adp->adaptation_field_length + 1;
+	if (end > bytes)
+	{
+		adp->adaptation_field_length = 0;
+		return 0;
+	}
+
 	if(adp->adaptation_field_length > 0)
 	{
 		adp->discontinuity_indicator = (data[i] >> 7) & 0x01;
@@ -46,7 +57,7 @@ static uint32_t adaptation_filed_read(struct ts_adaptation_field_t *adp, const u
 		adp->adaptation_field_extension_flag = (data[i] >> 0) & 0x01;
 		i++;
 
-		if(adp->PCR_flag && i + 6 <= adp->adaptation_field_length + 1)
+		if(adp->PCR_flag && i + 6 <= end)
 		{
 			adp->program_clock_reference_base = ((uint64_t)data[i] << 25) | ((uint64_t)data[i+1] << 17) | ((uint64_t)data[i+2] << 9) | ((uint64_t)data[i+3] << 1) | ((data[i+4] >> 7) & 0x01);
 			adp->program_clock_reference_extension = ((data[i+4] & 0x01) << 8) | data[i+5];
@@ -54,7 +65,7 @@ static uint32_t adaptation_filed_read(struct ts_adaptation_field_t *adp, const u
 			i += 6;
 		}
 
-		if(adp->OPCR_flag && i + 6 <= adp->adaptation_field_length + 1)
+		if(adp->OPCR_flag && i + 6 <= end)
 		{
 			adp->original_program_clock_reference_base = (((uint64_t)data[i]) << 25) | ((uint64_t)data[i+1] << 17) | ((uint64_t)data[i+2] << 9) | ((uint64_t)data[i+3] << 1) | ((data[i+4] >> 7) & 0x01);
 			adp->original_program_clock_reference_extension = ((data[i+4] & 0x01) << 8) | data[i+5];
@@ -62,46 +73,48 @@ static uint32_t adaptation_filed_read(struct ts_adaptation_field_t *adp, const u
 			i += 6;
 		}
 
-		if(adp->splicing_point_flag && i + 1 <= adp->adaptation_field_length + 1)
+		if(adp->splicing_point_flag && i + 1 <= end)
 		{
 			adp->splice_countdown = data[i++];
 		}
 
-		if(adp->transport_private_data_flag && i + 1 <= adp->adaptation_field_length + 1)
+		if(adp->transport_private_data_flag && i + 1 <= end)
 		{
 			adp->transport_private_data_length = data[i++];
-			for(j = 0; j < adp->transport_private_data_length; j++)
-			{
-//				uint8_t transport_private_data = data[i+j];
-			}
+			if (i + adp->transport_private_data_length > end)
+				return end;
 
 			i += adp->transport_private_data_length;
 		}
 
-		if(adp->adaptation_field_extension_flag && i + 2 <= adp->adaptation_field_length + 1)
+		if(adp->adaptation_field_extension_flag && i + 2 <= end)
 		{
 			//uint8_t reserved;
 			adp->adaptation_field_extension_length = data[i++];
+			if (adp->adaptation_field_extension_length < 1 || i + adp->adaptation_field_extension_length > end)
+				return end;
+
+			ext_end = i + adp->adaptation_field_extension_length;
 			adp->ltw_flag = (data[i] >> 7) & 0x01;
 			adp->piecewise_rate_flag = (data[i] >> 6) & 0x01;
 			adp->seamless_splice_flag = (data[i] >> 5) & 0x01;
 			//reserved = data[i] & 0x1F;
 
 			i++;
-			if(adp->ltw_flag && i + 2 <= adp->adaptation_field_length + 1)
+			if(adp->ltw_flag && i + 2 <= ext_end)
 			{
 //				uint8_t ltw_valid_flag = (data[i] >> 7) & 0x01;
 //				uint16_t ltw_offset = ((data[i] & 0x7F) << 8) | data[i+1];
 				i += 2;
 			}
 
-			if(adp->piecewise_rate_flag && i + 3 <= adp->adaptation_field_length + 1)
+			if(adp->piecewise_rate_flag && i + 3 <= ext_end)
 			{
 //				uint32_t piecewise_rate = ((data[i] & 0x3F) << 16) | (data[i+1] << 8) | data[i+2];
 				i += 3;
 			}
 
-			if(adp->seamless_splice_flag && i + 5 <= adp->adaptation_field_length + 1)
+			if(adp->seamless_splice_flag && i + 5 <= ext_end)
 			{
 //				uint8_t Splice_type = (data[i] >> 4) & 0x0F;
 //				uint32_t DTS_next_AU = (((data[i] >> 1) & 0x07) << 30) | (data[i+1] << 22) | (((data[i+2] >> 1) & 0x7F) << 15) | (data[i+3] << 7) | ((data[i+4] >> 1) & 0x7F);
@@ -115,7 +128,7 @@ static uint32_t adaptation_filed_read(struct ts_adaptation_field_t *adp, const u
 		// stuffing byte
 	}
 
-	return adp->adaptation_field_length + 1;
+	return end;
 }
 
 #define TS_IS_SYNC_BYTE(data)					(data[0] == TS_SYNC_BYTE)
@@ -163,7 +176,7 @@ int ts_demuxer_flush(struct ts_demuxer_t* ts)
 int ts_demuxer_input(struct ts_demuxer_t* ts, const uint8_t* data, size_t bytes)
 {
     int r = 0;
-    uint32_t i, j, k;
+    uint32_t i, j, k, n;
 	uint32_t PID;
 	size_t consume;
 	unsigned int count, ver;
@@ -172,12 +185,12 @@ int ts_demuxer_input(struct ts_demuxer_t* ts, const uint8_t* data, size_t bytes)
 
 	// 2.4.3 Specification of the transport stream syntax and semantics
 	// Transport stream packets shall be 188 bytes long.
-	assert(188 == bytes);
+	if (NULL == data || TS_PACKET_SIZE != bytes || TS_SYNC_BYTE != data[0])
+		return 0;
 
 	// 2.4.3.2 Transport stream packet layer
 	// Table 2-2
     memset(&pkhd, 0, sizeof(pkhd));
-	assert(0x47 == data[0]); // sync_byte
 	PID = ((data[1] << 8) | data[2]) & 0x1FFF;
 	pkhd.transport_error_indicator = (data[1] >> 7) & 0x01;
 	pkhd.payload_unit_start_indicator = (data[1] >> 6) & 0x01;
@@ -192,7 +205,10 @@ int ts_demuxer_input(struct ts_demuxer_t* ts, const uint8_t* data, size_t bytes)
 	i = 4;
 	if(0x02 & pkhd.adaptation_field_control)
 	{
-		i += adaptation_filed_read(&pkhd.adaptation, data + 4, bytes - 4);
+		n = adaptation_filed_read(&pkhd.adaptation, data + 4, bytes - 4);
+		if (0 == n)
+			return 0; // ignore
+		i += n;
 
 		if(pkhd.adaptation.adaptation_field_length > 0 && pkhd.adaptation.PCR_flag)
 		{
@@ -290,6 +306,9 @@ static inline int mpeg_ts_is_idr_first_packet(const void* packet, int bytes)
 	struct ts_packet_header_t pkhd;
 	int payload_unit_start_indicator;
 
+	if (NULL == packet || bytes < 4)
+		return 0;
+
 	memset(&pkhd, 0, sizeof(pkhd));
 
 	data = (const unsigned char *)packet;
@@ -299,7 +318,8 @@ static inline int mpeg_ts_is_idr_first_packet(const void* packet, int bytes)
 
 	if(0x02 == pkhd.adaptation_field_control || 0x03 == pkhd.adaptation_field_control)
 	{
-		adaptation_filed_read(&pkhd.adaptation, data + 4, bytes - 4);
+		if (0 == adaptation_filed_read(&pkhd.adaptation, data + 4, (size_t)(bytes - 4)))
+			return 0;
 	}
 
 	return (payload_unit_start_indicator && pkhd.adaptation.random_access_indicator) ? 1 : 0;
