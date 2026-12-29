@@ -267,7 +267,7 @@ int mpeg4_vvc_decoder_configuration_record_save(const struct mpeg4_vvc_t* vvc, u
 				return 0; // don't have enough memory
 
 			array_completeness = vvc->nalu[j].array_completeness;
-			assert(vvc->nalu[i].data + vvc->nalu[j].bytes <= vvc->data + sizeof(vvc->data));
+			assert(vvc->nalu[j].data + vvc->nalu[j].bytes <= vvc->data + sizeof(vvc->data));
 			ptr[0] = (vvc->nalu[j].bytes >> 8) & 0xFF;
 			ptr[1] = vvc->nalu[j].bytes & 0xFF;
 			memcpy(ptr + 2, vvc->nalu[j].data, vvc->nalu[j].bytes);
@@ -425,6 +425,11 @@ void mpeg4_vvc_test(void)
 	assert(1 == vvc.native_ptl.num_bytes_constraint_info && 1 == vvc.native_ptl.general_profile_idc && 0 == vvc.native_ptl.general_tier_flag && 0x69 == vvc.native_ptl.general_level_idc);
 	assert(2 == vvc.numOfArrays && H266_SPS == vvc.nalu[0].type && 0x2a == vvc.nalu[0].bytes && H266_PPS == vvc.nalu[1].type && 0x0c == vvc.nalu[1].bytes);
 	assert(sizeof(data) == mpeg4_vvc_decoder_configuration_record_save(&vvc, buffer, sizeof(buffer)) && 0 == memcmp(buffer, data, sizeof(data)));
+
+	// only 2 items are used
+	vvc.nalu[3].data = vvc.nalu[4].data = vvc.data + sizeof(vvc.data);
+	assert(sizeof(data) == mpeg4_vvc_decoder_configuration_record_save(&vvc, buffer, sizeof(buffer)) && 0 == memcmp(buffer, data, sizeof(data)));
+
 	mpeg4_vvc_codecs_test(&vvc);
 }
 #endif
