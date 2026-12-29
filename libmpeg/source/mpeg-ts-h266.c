@@ -80,6 +80,8 @@ int mpeg_h266_find_new_access_unit(const uint8_t* data, size_t bytes, int* vcl)
         }
         else if (nal_type < H266_NAL_OPI)
         {
+            if (end - p - n < 3)
+                return -1; // need more data to check new access unit
             *vcl = (H266_NAL_IDR_W_RADL <= nal_type && nal_type <= H266_NAL_RSV_IRAP) ? MPEG_VCL_IDR : MPEG_VCL_P;
         }
         else if (PES_SID_START == p[n])

@@ -555,7 +555,7 @@ static void ts_packet_test()
         }
 
         // lost a frame: only the next frame has the LOST flag(and the first frame)
-        for (size_t k = 1; k < 2; k++) // k == 2: the first packet has an incomplete start code
+        for (size_t k = 1; k < 3; k++) // k == 2: the first packet has an incomplete start code
         {
             ts_writer small(codecid);
             for (size_t i = 0; i < count; i++)
@@ -587,6 +587,54 @@ static void ts_packet_test()
             require_frame(frames[i], codecid, pts_of(n), dts_of(n), video_frame(codecid, (int)n, bytes));
         }
     }
+}
+
+static void h26x_split_test()
+{
+    // any chunk size: the start code and nalu header crossing chunks
+    static const int codecs[] = { PSI_STREAM_H264, PSI_STREAM_H265, PSI_STREAM_H266 };
+    const std::string aud[] = { bytes({ 0x00, 0x00, 0x00, 0x01, 0x09, 0xF0 }), bytes({ 0x00, 0x00, 0x00, 0x01, 0x46, 0x01, 0x50 }), bytes({ 0x00, 0x00, 0x00, 0x01, 0x00, 0xA1, 0x18 }) };
+    for (size_t c = 0; c < 3; c++)
+    {
+        for (int k = 0; k < 2; k++)
+        {
+            std::string ps = ps_pack() + ps_psm(codecs[c], PES_SID_VIDEO, 1);
+            for (int i = 0; i < 6; i++)
+                ps += ps_pack() + pes_make(PES_SID_VIDEO, (k ? aud[c] : std::string()) + h26x_frame(codecs[c], i, 50), pts_of(i), dts_of(i));
+
+            for (size_t chunk = 1; chunk < 200; chunk++)
+            {
+                frames_t frames = ps_demux(ps, chunk);
+                REQUIRE(5 == frames.size());
+                for (int i = 0; i < 5; i++)
+                {
+                    // the first zero of the start code maybe belongs to the previous frame, H.266 AUD isn't removed
+                    std::string expect = (k && PSI_STREAM_H266 == codecs[c] ? aud[c] : std::string()) + h26x_frame(codecs[c], i, 50);
+                    REQUIRE(frames[i].data.size() + 1 >= expect.size() && frames[i].data.size() <= expect.size() + 1);
+                    frames[i].data = frames[i].data.substr(frames[i].data.find('\x01'), expect.size() - 3);
+                    require_frame(frames[i], codecs[c], pts_of(i), dts_of(i), expect.substr(3));
+                    REQUIRE((0 == i) == (0 != (MPEG_FLAG_IDR_FRAME & frames[i].flags)));
+                }
+            }
+        }
+    }
+}
+
+static void h26x_parameter_sets_test()
+{
+    // SPS/PPS in a PES with another timestamp
+    ts_writer ts(PSI_STREAM_H264);
+    const std::string idr = h26x_frame(PSI_STREAM_H264, 0, 300);
+    const size_t n = idr.find("\x65") - 4;
+    for (int i = 0; i < 4; i++)
+    {
+        ts.pes(pes_make(PES_SID_VIDEO, idr.substr(0, n), pts_of(2 * i), dts_of(2 * i)));
+        ts.pes(pes_make(PES_SID_VIDEO, idr.substr(n), pts_of(2 * i + 1), dts_of(2 * i + 1)));
+    }
+    frames_t frames = ts_demux(ts.packets);
+    REQUIRE(4 == frames.size());
+    for (int i = 0; i < 4; i++)
+        require_frame(frames[i], PSI_STREAM_H264, pts_of(2 * i + 1), dts_of(2 * i + 1), idr);
 }
 
 static void ts_continuity_test()
@@ -1083,6 +1131,8 @@ extern "C" void mpeg_packet_test(void)
     pes_header_test();
     mpeg1_pes_header_test();
     ts_packet_test();
+    h26x_split_test();
+    h26x_parameter_sets_test();
     ts_continuity_test();
     ts_adaptation_field_test();
     ts_pes_packet_length_test();
