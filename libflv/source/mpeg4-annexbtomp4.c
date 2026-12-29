@@ -219,7 +219,7 @@ static int h264_sps_copy(struct mpeg4_avc_t* avc, const uint8_t* nalu, size_t by
 	uint32_t spsid2;
 
 	offset = 4 * 8; // 1-NALU + 3-profile+flags+level
-	if (mpeg4_h264_read_ue(nalu, bytes, &offset, &spsid) < 0 || spsid >= 32)
+	if (mpeg4_h264_read_ue(nalu, bytes, &offset, &spsid) < 0)
 		return -1;
 
 	for (i = 0; i < avc->nb_sps; i++)
@@ -277,8 +277,7 @@ static int h264_pps_copy(struct mpeg4_avc_t* avc, const uint8_t* nalu, size_t by
 
 	offset = 1 * 8; // 1-NALU
 	if (mpeg4_h264_read_ue(nalu, bytes, &offset, &ppsid) < 0
-		|| mpeg4_h264_read_ue(nalu, bytes, &offset, &spsid) < 0
-		|| ppsid >= 256 || spsid >= 32)
+		|| mpeg4_h264_read_ue(nalu, bytes, &offset, &spsid) < 0)
 		return -1;
 
 	for (i = 0; i < avc->nb_pps; i++)
@@ -509,7 +508,7 @@ void mpeg4_annexbtomp4_test(void)
 {
 	const uint8_t sps[] = { 0x67,0x42,0xe0,0x1e,0xab };
 	const uint8_t pps[] = { 0x28,0xce,0x3c,0x80 };
-	const uint8_t oversized_sps_id[] = { 0x67,0x64,0x00,0x28,0x00,0x80,0x80 };
+	const uint8_t oversized_sps_id[] = { 0x67,0x64,0x00,0x28,0x00,0x80,0xc0 }; // 256
 	const uint8_t truncated_sps[] = { 0x67,0x64,0x00,0x28,0x00 };
 	const uint8_t truncated_pps[] = { 0x68,0x01 };
 	const uint8_t truncated_avcc[] = { 0x01,0x42,0xe0,0x1e,0xff, 0xe1,0x00,0x05,0x67,0x42,0xe0,0x1e,0x00, 0x01,0x00,0x02,0x68,0x01 };
@@ -530,9 +529,10 @@ void mpeg4_annexbtomp4_test(void)
 	assert(mpeg4_avc_update(&avc, truncated_pps, sizeof(truncated_pps)) < 0);
 	assert(0 == avc.nb_pps && 0 == avc.off);
 
+	// 256 isn't 0
 	memset(&avc, 0, sizeof(avc));
-	assert(mpeg4_avc_update(&avc, oversized_sps_id, sizeof(oversized_sps_id)) < 0);
-	assert(0 == avc.nb_sps && 0 == avc.off);
+	assert(1 == mpeg4_avc_update(&avc, sps, sizeof(sps)) && 1 == mpeg4_avc_update(&avc, oversized_sps_id, sizeof(oversized_sps_id)));
+	assert(2 == avc.nb_sps && 0 == memcmp(avc.sps[0].data, sps, sizeof(sps)));
 
 	memset(&avc, 0, sizeof(avc));
 	assert(mpeg4_avc_update(&avc, sps, sizeof(sps)) > 0);

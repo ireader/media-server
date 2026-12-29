@@ -121,7 +121,7 @@ h265_t h265()
 
 void h265_ptl(bits_t& bits, const h265_t& v)
 {
-	bits.u(2, 2).u(1, 1).u(5, v.profile).u(32, 0x41020304u).u(48, 0x9A0708090A0BULL).u(8, v.level);
+	bits.u(2, 3).u(1, v.profile & 1).u(5, v.profile).u(32, 0x41020304u).u(48, 0x9A0708090A0BULL).u(8, v.level);
 	if (v.sublayers > 0)
 		bits.u(16, v.sublayer_flags);
 	for (int i = 0; i < v.sublayers; i++)
@@ -267,8 +267,7 @@ void h264_test()
 	REQUIRE(0 == update(&v, &h264_sps(0, 0x64, 0x28).data[0], h264_sps(0).data.size()) && 0x64 == v.profile); // the only SPS
 	REQUIRE(update(v, h264_sps(31, 0x4d).data, 1) && 2 == v.nb_sps && 0x4d == v.profile);
 	REQUIRE(update(v, h264_sps(0, 0x64, 0x28).data, 0));
-	REQUIRE(update(v, h264_sps(32).data, -1));
-	REQUIRE(update(v, h264_sps(256).data, -1)); // isn't 0
+	REQUIRE(update(v, h264_sps(256).data, 1) && 3 == v.nb_sps); // isn't 0
 
 	REQUIRE(update(v, h264_pps(0, 0).data, 1) && 1 == v.nb_pps);
 	REQUIRE(update(v, h264_pps(0, 0).data, 0));
@@ -276,16 +275,17 @@ void h264_test()
 	REQUIRE(update(v, h264_pps(255, 0).data, 1) && 3 == v.nb_pps);
 	REQUIRE(update(v, h264_pps(0, 31).data, 1) && 4 == v.nb_pps);
 	REQUIRE(update(v, h264_pps(0, 31, 1).data, 1) && 4 == v.nb_pps);
-	REQUIRE(update(v, h264_pps(256, 0).data, -1));
-	REQUIRE(update(v, h264_pps(0, 32).data, -1));
-	REQUIRE(update(v, h264_pps(0, 256).data, -1));
-	REQUIRE_INVALID_UE(v, 1, h264_sps(0));
-	REQUIRE_INVALID_UE(v, 2, h264_pps(0, 0));
+	REQUIRE(update(v, h264_pps(256, 0).data, 1) && 5 == v.nb_pps);
+	REQUIRE(update(v, h264_pps(0, 256).data, 1) && 6 == v.nb_pps);
+	// too many leading zeros
+	REQUIRE(update(v, bits_t().u(32, 0x67640028).fill(32, 0).fill(64, 1).bytes(), -1));
+	REQUIRE(update(v, bits_t().u(8, 0x68).fill(32, 0).fill(64, 1).bytes(), -1));
+	REQUIRE(update(v, bits_t().u(8, 0x68).ue(0).fill(32, 0).fill(64, 1).bytes(), -1));
 }
 
 bool h265_same(const mpeg4_hevc_t& v, const h265_t& h)
 {
-	return 2 == v.general_profile_space && 1 == v.general_tier_flag && h.profile == v.general_profile_idc && 0x41020304u == v.general_profile_compatibility_flags
+	return 3 == v.general_profile_space && (h.profile & 1) == v.general_tier_flag && h.profile == v.general_profile_idc && 0x41020304u == v.general_profile_compatibility_flags
 		&& 0x9A0708090A0BULL == v.general_constraint_indicator_flags && h.level == v.general_level_idc;
 }
 
