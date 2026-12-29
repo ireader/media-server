@@ -346,7 +346,6 @@ void pmt_clear(struct pmt_t* pmt)
 		free(pes->esinfo);
 		memset(pes, 0, sizeof(*pes));
 	}
-	memset(pmt->stream_states, 0, sizeof(pmt->stream_states));
 	pmt->stream_count = 0;
 
 	if (pmt->pminfo)
