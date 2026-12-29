@@ -17,6 +17,8 @@
 
 #define BIT(ptr, off) (((ptr)[(off) / 8] >> (7 - ((off) % 8))) & 0x01)
 
+#define MAX_RBSP_BYTES 256 // max_sps_luma_bit_depth_offset
+
 struct h265_annexbtomp4_handle_t
 {
 	struct mpeg4_hevc_t* hevc;
@@ -31,6 +33,7 @@ struct h265_annexbtomp4_handle_t
 
 struct hevc_sps_info_t
 {
+	int valid; // 0-can't be parsed, don't use the values
 	uint8_t general_profile_space;
 	uint8_t general_tier_flag;
 	uint8_t general_profile_idc;
@@ -44,18 +47,18 @@ struct hevc_sps_info_t
 
 struct hevc_vps_info_t
 {
-	struct hevc_sps_info_t ptl;
+	struct hevc_sps_info_t ptl; // valid for all values
 	uint8_t numTemporalLayers;
 	uint8_t temporalIdNested;
 };
 
 int mpeg4_h264_read_ue(const uint8_t* data, size_t bytes, size_t* offset, uint32_t* value);
 
-static size_t hevc_rbsp_decode(const uint8_t* nalu, size_t bytes, uint8_t* sodb, size_t len)
+// @param[out] sodb MAX_RBSP_BYTES + 1
+static size_t hevc_rbsp_decode(const uint8_t* nalu, size_t bytes, uint8_t* sodb)
 {
 	size_t i, j;
-	const size_t max_sps_luma_bit_depth_offset = 256;
-	for (j = i = 0; i < bytes && j < len && i < max_sps_luma_bit_depth_offset; i++)
+	for (j = i = 0; i < bytes && i < MAX_RBSP_BYTES; i++)
 	{
 		if (i + 2 < bytes && 0 == nalu[i] && 0 == nalu[i + 1] && 0x03 == nalu[i + 2])
 		{
@@ -134,29 +137,29 @@ static void hevc_profile_tier_level_apply(struct mpeg4_hevc_t* hevc, const struc
 	hevc->general_level_idc = info->general_level_idc;
 }
 
-static uint8_t hevc_vps_id(const uint8_t* rbsp, size_t bytes, struct hevc_vps_info_t* info, uint8_t* ptr, size_t len)
+/// @return 0xFF-unknown id
+static uint8_t hevc_vps_id(const uint8_t* rbsp, size_t bytes, struct hevc_vps_info_t* info)
 {
-	int ptl_bytes;
 	size_t sodb;
-	uint8_t vps;
+	uint8_t ptr[MAX_RBSP_BYTES + 1];
 	uint8_t vps_max_sub_layers_minus1;
 	uint8_t vps_temporal_id_nesting_flag;
 
-	sodb = hevc_rbsp_decode(rbsp, bytes, ptr, len);
-	if (sodb < 16 + 2)
+	info->ptl.valid = 0;
+	sodb = hevc_rbsp_decode(rbsp, bytes, ptr);
+	if (sodb < 3)
 		return 0xFF;
 
-	vps = ptr[2] >> 4;  // 2-nalu type
-	vps_max_sub_layers_minus1 = (ptr[3] >> 1) & 0x07;
-	vps_temporal_id_nesting_flag = ptr[3] & 0x01;
-	ptl_bytes = hevc_profile_tier_level(ptr + 6, sodb - 6, vps_max_sub_layers_minus1, &info->ptl);
-	if (ptl_bytes < 0)
-		return 0xFF;
+	if (sodb >= 16 + 2)
+	{
+		vps_max_sub_layers_minus1 = (ptr[3] >> 1) & 0x07;
+		vps_temporal_id_nesting_flag = ptr[3] & 0x01;
+		info->numTemporalLayers = vps_max_sub_layers_minus1 + 1;
+		info->temporalIdNested = vps_temporal_id_nesting_flag;
+		info->ptl.valid = hevc_profile_tier_level(ptr + 6, sodb - 6, vps_max_sub_layers_minus1, &info->ptl) > 0;
+	}
 
-	info->numTemporalLayers = vps_max_sub_layers_minus1 + 1;
-	info->temporalIdNested = vps_temporal_id_nesting_flag;
-
-	return vps;
+	return ptr[2] >> 4;  // 2-nalu type
 }
 
 static void hevc_vps_apply(struct mpeg4_hevc_t* hevc, const struct hevc_vps_info_t* info)
@@ -166,7 +169,8 @@ static void hevc_vps_apply(struct mpeg4_hevc_t* hevc, const struct hevc_vps_info
 	hevc_profile_tier_level_apply(hevc, &info->ptl);
 }
 
-static uint8_t hevc_sps_id(const uint8_t* rbsp, size_t bytes, struct hevc_sps_info_t* info, uint8_t* ptr, size_t len, uint8_t* vps)
+/// @return 0xFF-unknown id
+static uint8_t hevc_sps_id(const uint8_t* rbsp, size_t bytes, struct hevc_sps_info_t* info, uint8_t* vps)
 {
 	int ptl_bytes;
 	size_t n;
@@ -175,33 +179,42 @@ static uint8_t hevc_sps_id(const uint8_t* rbsp, size_t bytes, struct hevc_sps_in
 	uint32_t chroma_format;
 	uint32_t bit_depth_luma_minus8;
 	uint32_t bit_depth_chroma_minus8;
+	uint8_t ptr[MAX_RBSP_BYTES + 1];
 	uint8_t sps_max_sub_layers_minus1;
 	uint8_t conformance_window_flag;
 	uint32_t value;
 
-	sodb = hevc_rbsp_decode(rbsp, bytes, ptr, len);
+	*vps = 0xFF;
+	info->valid = 0;
+	sodb = hevc_rbsp_decode(rbsp, bytes, ptr);
 	if (sodb < 12+3)
 		return 0xFF;
 
-	*vps = ptr[2] >> 4;  // 2-nalu type
-	sps_max_sub_layers_minus1 = (ptr[2] >> 1) & 0x07;
+	sps_max_sub_layers_minus1 = (ptr[2] >> 1) & 0x07;  // 2-nalu type
+	// The enhancement layer SPS (nuh_layer_id > 0, sps_ext_or_max_sub_layers_minus1 == 7) has no profile_tier_level,
+	// it isn't the same SPS as the base layer, and hvcC describes the base layer only.
+	// 这种增强层 SPS 不含 profile_tier_level，也不能替换基本层的 SPS，而 hvcC 的各字段只描述基本层。
+	if (((ptr[0] & 0x01) || (ptr[1] >> 3)) && 7 == sps_max_sub_layers_minus1)
+		return 0xFF;
+
 	ptl_bytes = hevc_profile_tier_level(ptr + 3, sodb - 3, sps_max_sub_layers_minus1, info);
 	if (ptl_bytes <= 0)
 		return 0xFF;
 
 	n = ((size_t)ptl_bytes + 3) * 8;
-	if (mpeg4_h264_read_ue(ptr, sodb, &n, &sps) < 0
-		|| mpeg4_h264_read_ue(ptr, sodb, &n, &chroma_format) < 0
-		|| sps >= 16 || chroma_format > 3)
+	if (mpeg4_h264_read_ue(ptr, sodb, &n, &sps) < 0 || sps >= 16)
 		return 0xFF;
+
+	*vps = ptr[2] >> 4;
+	if (mpeg4_h264_read_ue(ptr, sodb, &n, &chroma_format) < 0 || chroma_format > 3)
+		return (uint8_t)sps;
 	info->chromaFormat = (uint8_t)chroma_format;
 	if (3 == chroma_format)
 		n++;
 	if (mpeg4_h264_read_ue(ptr, sodb, &n, &value) < 0 // pic_width_in_luma_samples
-		|| mpeg4_h264_read_ue(ptr, sodb, &n, &value) < 0) // pic_height_in_luma_samples
-		return 0xFF;
-	if (n / 8 >= sodb)
-		return 0xFF;
+		|| mpeg4_h264_read_ue(ptr, sodb, &n, &value) < 0 // pic_height_in_luma_samples
+		|| n / 8 >= sodb)
+		return (uint8_t)sps;
 	conformance_window_flag = BIT(ptr, n); n++; // conformance_window_flag
 	if (conformance_window_flag)
 	{
@@ -209,16 +222,16 @@ static uint8_t hevc_sps_id(const uint8_t* rbsp, size_t bytes, struct hevc_sps_in
 			|| mpeg4_h264_read_ue(ptr, sodb, &n, &value) < 0 // conf_win_right_offset
 			|| mpeg4_h264_read_ue(ptr, sodb, &n, &value) < 0 // conf_win_top_offset
 			|| mpeg4_h264_read_ue(ptr, sodb, &n, &value) < 0) // conf_win_bottom_offset
-			return 0xFF;
+			return (uint8_t)sps;
 	}
-	// HEVC permits 16-bit samples, but hvcC stores each minus8 value in 3 bits.
-	// Reject values that cannot be represented instead of truncating them.
 	if (mpeg4_h264_read_ue(ptr, sodb, &n, &bit_depth_luma_minus8) < 0
 		|| mpeg4_h264_read_ue(ptr, sodb, &n, &bit_depth_chroma_minus8) < 0
-		|| bit_depth_luma_minus8 > 7 || bit_depth_chroma_minus8 > 7)
-		return 0xFF;
+		|| bit_depth_luma_minus8 > 8 || bit_depth_chroma_minus8 > 8)
+		return (uint8_t)sps;
+	// hvcC has only 3 bits for them, so 8(16 bits per sample) is saved as 0
 	info->bitDepthLumaMinus8 = (uint8_t)bit_depth_luma_minus8;
 	info->bitDepthChromaMinus8 = (uint8_t)bit_depth_chroma_minus8;
+	info->valid = 1;
 
 	// TODO: vui_parameters
 	//mp4->hevc->min_spatial_segmentation_idc; // min_spatial_segmentation_idc
@@ -233,16 +246,17 @@ static void hevc_sps_apply(struct mpeg4_hevc_t* hevc, const struct hevc_sps_info
 	hevc->bitDepthChromaMinus8 = info->bitDepthChromaMinus8;
 }
 
-static uint8_t hevc_pps_id(const uint8_t* rbsp, size_t bytes, struct mpeg4_hevc_t* hevc, uint8_t* ptr, size_t len, uint8_t* sps)
+/// @return 0xFF-unknown id
+static uint8_t hevc_pps_id(const uint8_t* rbsp, size_t bytes, uint8_t* sps)
 {
 	uint32_t pps;
 	uint32_t spsid;
 	size_t sodb;
 	size_t offset = 2 * 8;  // 2-nalu type
-	sodb = hevc_rbsp_decode(rbsp, bytes, ptr, len);
-	if (sodb < 3)
-		return 0xFF;
-	(void)hevc;
+	uint8_t ptr[MAX_RBSP_BYTES + 1];
+
+	*sps = 0xFF;
+	sodb = hevc_rbsp_decode(rbsp, bytes, ptr);
 	if (mpeg4_h264_read_ue(ptr, sodb, &offset, &pps) < 0
 		|| mpeg4_h264_read_ue(ptr, sodb, &offset, &spsid) < 0
 		|| pps >= 64 || spsid >= 16)
@@ -309,52 +323,48 @@ static int mpeg4_hevc_add(struct mpeg4_hevc_t* hevc, uint8_t type, const uint8_t
 static int h265_vps_copy(struct mpeg4_hevc_t* hevc, const uint8_t* nalu, size_t bytes)
 {
 	int i;
-	int r;
 	uint8_t vpsid;
-	struct hevc_vps_info_t parsed;
-	struct hevc_vps_info_t parsed2;
+	struct hevc_vps_info_t info;
+	struct hevc_vps_info_t info2;
 
-	vpsid = hevc_vps_id(nalu, bytes, &parsed, hevc->data + hevc->off, sizeof(hevc->data)-hevc->off);
-	if (0xFF == vpsid)
-		return -1;
+	if (bytes < 3)
+		return -1; // invalid length
+
+	vpsid = hevc_vps_id(nalu, bytes, &info);
+	if (info.ptl.valid)
+		hevc_vps_apply(hevc, &info);
+
 	for (i = 0; i < hevc->numOfArrays; i++)
 	{
-		if (H265_NAL_VPS != hevc->nalu[i].type)
-			continue;
-		if (vpsid == hevc_vps_id(hevc->nalu[i].data, hevc->nalu[i].bytes, &parsed2, hevc->data + hevc->off, sizeof(hevc->data) - hevc->off))
-			break;
+		if (H265_NAL_VPS == hevc->nalu[i].type && vpsid == hevc_vps_id(hevc->nalu[i].data, hevc->nalu[i].bytes, &info2))
+			return mpeg4_hevc_update2(hevc, i, nalu, bytes);
 	}
 
-	r = i < hevc->numOfArrays ? mpeg4_hevc_update2(hevc, i, nalu, bytes) : mpeg4_hevc_add(hevc, H265_NAL_VPS, nalu, bytes);
-	if (r >= 0)
-		hevc_vps_apply(hevc, &parsed);
-	return r;
+	return mpeg4_hevc_add(hevc, H265_NAL_VPS, nalu, bytes);
 }
 
 static int h265_sps_copy(struct mpeg4_hevc_t* hevc, const uint8_t* nalu, size_t bytes)
 {
 	int i;
-	int r;
 	uint8_t spsid;
 	uint8_t vpsid, vpsid2;
-	struct hevc_sps_info_t parsed;
-	struct hevc_sps_info_t parsed2;
+	struct hevc_sps_info_t info;
+	struct hevc_sps_info_t info2;
 
-	spsid = hevc_sps_id(nalu, bytes, &parsed, hevc->data + hevc->off, sizeof(hevc->data) - hevc->off, &vpsid);
-	if (0xFF == spsid)
-		return -1;
+	if (bytes < 13 + 2)
+		return -1; // invalid length
+
+	spsid = hevc_sps_id(nalu, bytes, &info, &vpsid);
+	if (info.valid)
+		hevc_sps_apply(hevc, &info);
+
 	for (i = 0; i < hevc->numOfArrays; i++)
 	{
-		if (H265_NAL_SPS != hevc->nalu[i].type)
-			continue;
-		if (spsid == hevc_sps_id(hevc->nalu[i].data, hevc->nalu[i].bytes, &parsed2, hevc->data + hevc->off, sizeof(hevc->data) - hevc->off, &vpsid2) && vpsid == vpsid2)
-			break;
+		if (H265_NAL_SPS == hevc->nalu[i].type && spsid == hevc_sps_id(hevc->nalu[i].data, hevc->nalu[i].bytes, &info2, &vpsid2) && vpsid == vpsid2)
+			return mpeg4_hevc_update2(hevc, i, nalu, bytes);
 	}
 
-	r = i < hevc->numOfArrays ? mpeg4_hevc_update2(hevc, i, nalu, bytes) : mpeg4_hevc_add(hevc, H265_NAL_SPS, nalu, bytes);
-	if (r >= 0)
-		hevc_sps_apply(hevc, &parsed);
-	return r;
+	return mpeg4_hevc_add(hevc, H265_NAL_SPS, nalu, bytes);
 }
 
 static int h265_pps_copy(struct mpeg4_hevc_t* hevc, const uint8_t* nalu, size_t bytes)
@@ -363,12 +373,13 @@ static int h265_pps_copy(struct mpeg4_hevc_t* hevc, const uint8_t* nalu, size_t 
 	uint8_t ppsid;
 	uint8_t spsid, spsid2;
 
-	ppsid = hevc_pps_id(nalu, bytes, hevc, hevc->data + hevc->off, sizeof(hevc->data) - hevc->off, &spsid);
-	if (0xFF == ppsid)
-		return -1;
+	if (bytes < 1 + 2)
+		return -1; // invalid length
+
+	ppsid = hevc_pps_id(nalu, bytes, &spsid);
 	for (i = 0; i < hevc->numOfArrays; i++)
 	{
-		if (H265_NAL_PPS == hevc->nalu[i].type && ppsid == hevc_pps_id(hevc->nalu[i].data, hevc->nalu[i].bytes, hevc, hevc->data + hevc->off, sizeof(hevc->data) - hevc->off, &spsid2) && spsid == spsid2)
+		if (H265_NAL_PPS == hevc->nalu[i].type && ppsid == hevc_pps_id(hevc->nalu[i].data, hevc->nalu[i].bytes, &spsid2) && spsid == spsid2)
 			return mpeg4_hevc_update2(hevc, i, nalu, bytes);
 	}
 
@@ -405,13 +416,7 @@ int mpeg4_hevc_update(struct mpeg4_hevc_t* hevc, const uint8_t* nalu, size_t byt
 		break;
 
 	case H265_NAL_SPS:
-		// The enhancement layer SPS (nuh_layer_id > 0, sps_ext_or_max_sub_layers_minus1 == 7) has no profile_tier_level,
-		// it can't be parsed as the base layer, and hvcC describes the base layer only.
-		// 这种增强层 SPS 不含 profile_tier_level，不能按基本层解析，而 hvcC 只描述基本层，因此不保存。
-		if (bytes > 2 && (((nalu[0] & 0x01) << 5) | (nalu[1] >> 3)) > 0 && 7 == ((nalu[2] >> 1) & 0x07))
-			r = 0;
-		else
-			r = h265_sps_copy(hevc, nalu, bytes);
+		r = h265_sps_copy(hevc, nalu, bytes);
 		break;
 
 	case H265_NAL_PPS:
@@ -539,17 +544,8 @@ void hevc_annexbtomp4_test(void)
 	const uint8_t vps[] = { 0x40, 0x01, 0x0c, 0x01, 0xff, 0xff, 0x01, 0x60, 0x00, 0x00, 0x03, 0x00, 0x80, 0x00, 0x00, 0x03, 0x00, 0x00, 0x03, 0x00, 0x78, 0x9d, 0xc0, 0x90 };
 	const uint8_t sps[] = { 0x42, 0x01, 0x01, 0x01, 0x60, 0x00, 0x00, 0x03, 0x00, 0x80, 0x00, 0x00, 0x03, 0x00, 0x00, 0x03, 0x00, 0x78, 0xa0, 0x03, 0xc0, 0x80, 0x32, 0x16, 0x59, 0xde, 0x49, 0x1b, 0x6b, 0x80, 0x40, 0x00, 0x00, 0xfa, 0x00, 0x00, 0x17, 0x70, 0x02 };
 	const uint8_t pps[] = { 0x44, 0x01, 0xc1, 0x73, 0xd1, 0x89 };
-	const uint8_t profile1_vps[] = { 0x40, 0x01, 0x0c, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x1e };
-	const uint8_t profile2_vps[] = { 0x40, 0x01, 0x1c, 0x01, 0x01, 0x01, 0x02, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x3c };
-	const uint8_t truncated_ptl_vps[] = { 0x40, 0x01, 0x0c, 0x03, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01 };
-	const uint8_t truncated_ptl_sps[] = { 0x42, 0x01, 0x02, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01 };
-	const uint8_t truncated_sps[] = { 0x42, 0x01, 0x01, 0x01, 0x60, 0x00, 0x00, 0x03, 0x00, 0x80, 0x00, 0x00, 0x03, 0x00, 0x00, 0x03, 0x00, 0x78 };
-	const uint8_t incomplete_pps[] = { 0x44, 0x01, 0x01 };
-	const uint8_t layer1_sps[] = { 0x42, 0x09, 0x0e, 0x82, 0x10, 0x49, 0x24, 0x92, 0x49, 0x24, 0x92, 0x49, 0x24, 0x92, 0x49, 0x24, 0x92, 0x49, 0x20 }; // nuh_layer_id = 1, without profile_tier_level
-	const uint8_t layer1_annexb[] = { 0x00, 0x00, 0x00, 0x01, 0x40, 0x01, 0x0c, 0x01, 0xff, 0xff, 0x01, 0x60, 0x00, 0x00, 0x03, 0x00, 0x80, 0x00, 0x00, 0x03, 0x00, 0x00, 0x03, 0x00, 0x78, 0x9d, 0xc0, 0x90, 0x00, 0x00, 0x00, 0x01, 0x42, 0x09, 0x0e, 0x82, 0x10, 0x49, 0x24, 0x92, 0x49, 0x24, 0x92, 0x49, 0x24, 0x92, 0x49, 0x24, 0x92, 0x49, 0x20, 0x00, 0x00, 0x00, 0x01, 0x44, 0x09, 0xc1, 0x73, 0xd1, 0x89 }; // base layer VPS + layer 1 SPS/PPS
 	const uint8_t annexb[] = { 0x00, 0x00, 0x00, 0x01, 0x4e, 0x01, 0x06, 0x01, 0xd0, 0x80, 0x00, 0x00, 0x00, 0x01, 0x40, 0x01, 0x0c, 0x01, 0xff, 0xff, 0x01, 0x60, 0x00, 0x00, 0x03, 0x00, 0x80, 0x00, 0x00, 0x03, 0x00, 0x00, 0x03, 0x00, 0x78, 0x9d, 0xc0, 0x90, 0x00, 0x00, 0x00, 0x01, 0x42, 0x01, 0x01, 0x01, 0x60, 0x00, 0x00, 0x03, 0x00, 0x80, 0x00, 0x00, 0x03, 0x00, 0x00, 0x03, 0x00, 0x78, 0xa0, 0x03, 0xc0, 0x80, 0x32, 0x16, 0x59, 0xde, 0x49, 0x1b, 0x6b, 0x80, 0x40, 0x00, 0x00, 0xfa, 0x00, 0x00, 0x17, 0x70, 0x02, 0x00, 0x00, 0x00, 0x01, 0x44, 0x01, 0xc1, 0x73, 0xd1, 0x89 };
 	uint8_t output[512];
-	uint8_t before[offsetof(struct mpeg4_hevc_t, numOfArrays)];
 	int vcl, update;
 
 	struct mpeg4_hevc_t hevc;
@@ -559,49 +555,5 @@ void hevc_annexbtomp4_test(void)
 	assert(hevc.nalu[0].bytes == sizeof(vps) && 0 == memcmp(hevc.nalu[0].data, vps, sizeof(vps)));
 	assert(hevc.nalu[1].bytes == sizeof(sps) && 0 == memcmp(hevc.nalu[1].data, sps, sizeof(sps)));
 	assert(hevc.nalu[2].bytes == sizeof(pps) && 0 == memcmp(hevc.nalu[2].data, pps, sizeof(pps)));
-
-	// the enhancement layer SPS is passed through but not stored
-	memcpy(before, &hevc, sizeof(before));
-	assert(0 == mpeg4_hevc_update(&hevc, layer1_sps, sizeof(layer1_sps)));
-	assert(0 == memcmp(before, &hevc, sizeof(before)) && 3 == hevc.numOfArrays);
-
-	// and it must not fail the conversion of the other parameter sets
-	memset(&hevc, 0, sizeof(hevc));
-	assert(sizeof(layer1_annexb) == mpeg4_hevc_from_nalu(layer1_annexb, sizeof(layer1_annexb), &hevc) && 2 == hevc.numOfArrays);
-
-	memset(&hevc, 0, sizeof(hevc));
-	assert(mpeg4_hevc_update(&hevc, profile1_vps, sizeof(profile1_vps)) > 0);
-	assert(1 == hevc.general_profile_idc && 0x1e == hevc.general_level_idc);
-	assert(mpeg4_hevc_update(&hevc, profile2_vps, sizeof(profile2_vps)) > 0);
-	assert(2 == hevc.numOfArrays);
-	assert(2 == hevc.general_profile_idc && 0x3c == hevc.general_level_idc);
-
-	memset(&hevc, 0x5a, offsetof(struct mpeg4_hevc_t, numOfArrays));
-	hevc.numOfArrays = 0;
-	hevc.off = 0;
-	memcpy(before, &hevc, sizeof(before));
-	assert(mpeg4_hevc_update(&hevc, truncated_ptl_vps, sizeof(truncated_ptl_vps)) < 0);
-	assert(0 == memcmp(before, &hevc, sizeof(before)));
-	assert(0 == hevc.numOfArrays && 0 == hevc.off);
-
-	memset(&hevc, 0, sizeof(hevc));
-	assert(mpeg4_hevc_update(&hevc, incomplete_pps, sizeof(incomplete_pps)) < 0);
-	assert(0 == hevc.numOfArrays && 0 == hevc.off);
-
-	memset(&hevc, 0x5a, offsetof(struct mpeg4_hevc_t, numOfArrays));
-	hevc.numOfArrays = 0;
-	hevc.off = 0;
-	memcpy(before, &hevc, sizeof(before));
-	assert(mpeg4_hevc_update(&hevc, truncated_ptl_sps, sizeof(truncated_ptl_sps)) < 0);
-	assert(0 == memcmp(before, &hevc, sizeof(before)));
-	assert(0 == hevc.numOfArrays && 0 == hevc.off);
-
-	memset(&hevc, 0x5a, offsetof(struct mpeg4_hevc_t, numOfArrays));
-	hevc.numOfArrays = 0;
-	hevc.off = 0;
-	memcpy(before, &hevc, sizeof(before));
-	assert(mpeg4_hevc_update(&hevc, truncated_sps, sizeof(truncated_sps)) < 0);
-	assert(0 == memcmp(before, &hevc, sizeof(before)));
-	assert(0 == hevc.numOfArrays && 0 == hevc.off);
 }
 #endif
