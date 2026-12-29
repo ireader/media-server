@@ -292,7 +292,8 @@ int ts_demuxer_input(struct ts_demuxer_t* ts, const uint8_t* data, size_t bytes)
 								return 0; // duplicate packet
 
 							pes->flags |= MPEG_FLAG_PACKET_CORRUPT | MPEG_FLAG_PACKET_LOST;
-							pes->header_bytes = 0; // the rest of the PES header is lost
+							if (pes->header_bytes < 9 + pes->header[8])
+								pes->header_bytes = 0; // the rest of the PES header is lost
 						}
 						pes->cc = (uint8_t)pkhd.continuity_counter;
 						memcpy(pes->payload, window, sizeof(pes->payload));
@@ -301,6 +302,7 @@ int ts_demuxer_input(struct ts_demuxer_t* ts, const uint8_t* data, size_t bytes)
 						{
 							pes->have_pes_header = 0;
 							pes->header_bytes = 0;
+							pes->flags = (pes->flags & MPEG_FLAG_PACKET_CORRUPT) ? MPEG_FLAG_PACKET_LOST : 0;
 						}
 
 						start = 0;
@@ -312,7 +314,6 @@ int ts_demuxer_input(struct ts_demuxer_t* ts, const uint8_t* data, size_t bytes)
 								return 0; // ignore
 
 							i += (uint32_t)consume;
-							pes->flags = (pes->flags & MPEG_FLAG_PACKET_CORRUPT) ? MPEG_FLAG_PACKET_LOST : 0;
 							pes->flags |= pes->data_alignment_indicator ? MPEG_FLAG_IDR_FRAME : 0;
 							start = 1;
 						}

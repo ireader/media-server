@@ -691,6 +691,29 @@ static void ts_continuity_test()
     frames = ts_demux(packets);
     REQUIRE(2 == frames.size() && (MPEG_FLAG_PACKET_CORRUPT & frames[0].flags));
 
+    // the first packet has only a part of the PES header or the whole header(19 bytes), the next packet is lost
+    for (size_t first = 1; first < 30; first++)
+    {
+        ts_writer header(PSI_STREAM_AAC);
+        for (size_t i = 0; i < 3; i++)
+            header.pes(pes_make(PES_SID_AUDIO, fill(184 * 3, (int)i), pts_of(i), dts_of(i)), first, first);
+        packets = header.packets;
+        size_t n = 0;
+        for (size_t k = 0; n < packets.size(); n++)
+        {
+            if ((packets[n][1] & 0x40) && 0x01 == (packets[n][1] & 0x1F) && 2 == ++k)
+                break; // the second PES packet
+        }
+        REQUIRE(n < packets.size());
+        packets.erase(packets.begin() + n + 1);
+        frames = ts_demux(packets);
+        REQUIRE((first < 19 ? 2 : 3) == frames.size());
+        require_frame(frames[0], PSI_STREAM_AAC, pts_of(0), dts_of(0), fill(184 * 3, 0));
+        require_frame(frames.back(), PSI_STREAM_AAC, pts_of(2), dts_of(2), fill(184 * 3, 2));
+        if (first >= 19)
+            REQUIRE((MPEG_FLAG_PACKET_CORRUPT & frames[1].flags) && pts_of(1) == frames[1].pts && frames[1].data.size() < 184 * 3);
+    }
+
     // the duplicate packet with a short payload
     for (size_t n = 1; n < 60; n++)
     {
