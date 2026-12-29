@@ -305,6 +305,120 @@ static void require_frame(const frame_t& frame, int codecid, int64_t pts, int64_
     REQUIRE(0 == (MPEG_FLAG_PACKET_CORRUPT & frame.flags));
 }
 
+static void pes_header_test()
+{
+    struct { int flags, lost; size_t uncounted; int dts; } const cases[] = {
+        { 0, 0, 0, 1 },
+        { PES_ESCR | PES_ES_RATE, 0, 0, 1 },
+        { PES_ESCR, PES_ESCR, 0, 1 }, // the field doesn't exist
+        { PES_ES_RATE, PES_ES_RATE, 0, 1 },
+        { PES_ESCR | PES_ES_RATE, PES_ESCR | PES_ES_RATE, 0, 1 },
+        { 0, 0x40, 0, 0 }, // DTS doesn't exist, use PTS
+        { PES_ESCR | PES_ES_RATE, 0x40 | PES_ESCR | PES_ES_RATE, 0, 0 },
+        { PES_ESCR, 0, 6, 1 }, // the field isn't in the PES_header_data_length
+        { PES_ES_RATE, 0, 3, 1 },
+        { 0, 0, 5, 1 }, // DTS
+        { 0, 0, 10, 1 }, // PTS + DTS
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
+    {
+        pes_option_t option;
+        option.flags = cases[i].flags;
+        option.lost = cases[i].lost;
+        option.uncounted = cases[i].uncounted;
+
+        std::string ps;
+        std::vector<std::string> expects;
+        std::vector<std::string> pes;
+        for (int j = 0; j < 3; j++)
+        {
+            std::string data = fill(500, j);
+            pes.push_back(pes_make(PES_SID_AUDIO, data, pts_of(j), dts_of(j), option));
+            // the uncounted bytes are a part of the payload
+            expects.push_back(pes.back().substr(pes.back().size() - data.size() - option.uncounted));
+            ps += ps_pack() + pes.back();
+        }
+
+        const size_t header = pes[0].size() - expects[0].size();
+        for (size_t step = 0; step <= header; step++)
+        {
+            ts_writer ts(PSI_STREAM_AAC);
+            for (size_t j = 0; j < pes.size(); j++)
+                ts.pes(pes[j], option.uncounted > 0 ? header - 1 : header, step); // the uncounted fields and the last header byte are in the same packet
+
+            frames_t frames = ts_demux(ts.packets);
+            REQUIRE(expects.size() == frames.size());
+            for (size_t j = 0; j < frames.size(); j++)
+                require_frame(frames[j], PSI_STREAM_AAC, pts_of(j), cases[i].dts ? dts_of(j) : pts_of(j), expects[j]);
+        }
+
+        frames_t frames = ps_demux(ps_pack() + ps_psm(PSI_STREAM_AAC, PES_SID_AUDIO, 1) + ps, ps.size() * 2);
+        REQUIRE(expects.size() == frames.size());
+        for (size_t j = 0; j < frames.size(); j++)
+            require_frame(frames[j], PSI_STREAM_AAC, pts_of(j), cases[i].dts ? dts_of(j) : pts_of(j), expects[j]);
+    }
+
+    // the data after the header isn't a timestamp
+    static const int payload[] = { 0x00, 0x01, 0x10, 0x20, 0x21, 0x31, 0x41 };
+    for (size_t i = 0; i < sizeof(payload) / sizeof(payload[0]); i++)
+    {
+        const std::string data = bytes({ payload[i] }) + fill(20, 0);
+        std::string pes = bytes({ 0x00, 0x00, 0x01, PES_SID_AUDIO, 0x00, 0x00, 0x80, 0xC0, 0x05 }) + timestamp(3, pts_of(0)) + data;
+        ts_writer dts(PSI_STREAM_AAC);
+        dts.pes(pes);
+        dts.pes(pes);
+        frames_t frames = ts_demux(dts.packets);
+        REQUIRE(1 == frames.size());
+        require_frame(frames[0], PSI_STREAM_AAC, pts_of(0), pts_of(0), data);
+
+        if (0x21 == payload[i] || 0x31 == payload[i])
+            continue;
+        for (int length = 0; length < 5; length++) // PES_header_data_length
+        {
+            pes = bytes({ 0x00, 0x00, 0x01, PES_SID_AUDIO, 0x00, 0x00, 0x80, 0x80, length }) + data;
+            ts_writer pts(PSI_STREAM_AAC);
+            pts.pes(pes_make(PES_SID_AUDIO, data, pts_of(1), pts_of(1)));
+            pts.pes(pes);
+            pts.pes(pes);
+            frames = ts_demux(pts.packets);
+            REQUIRE(2 == frames.size());
+            require_frame(frames[1], PSI_STREAM_AAC, pts_of(1), pts_of(1), data.substr(length));
+        }
+    }
+
+    // less than a timestamp
+    ts_writer tail(PSI_STREAM_AAC);
+    tail.pes(bytes({ 0x00, 0x00, 0x01, PES_SID_AUDIO, 0x00, 0x0B, 0x80, 0xC0, 0x05 }) + timestamp(3, pts_of(0)) + bytes({ 0x11, 0x22, 0x33 }));
+    frames_t frames = ts_demux(tail.packets);
+    REQUIRE(1 == frames.size());
+    require_frame(frames[0], PSI_STREAM_AAC, pts_of(0), pts_of(0), bytes({ 0x11, 0x22, 0x33 }));
+
+    // any prefix is valid if the timestamp is in the header
+    std::string pes = pes_make(PES_SID_AUDIO, fill(20, 0), pts_of(0), dts_of(0));
+    pes[9] &= 0x0F;
+    pes[14] &= 0x0F;
+    ts_writer prefix(PSI_STREAM_AAC);
+    prefix.pes(pes);
+    frames = ts_demux(prefix.packets);
+    REQUIRE(1 == frames.size());
+    require_frame(frames[0], PSI_STREAM_AAC, pts_of(0), dts_of(0), fill(20, 0));
+
+    // without timestamp: use the previous one, and split by the PES header
+    for (size_t step = 0; step <= 9; step += 9)
+    {
+        ts_writer ts(PSI_STREAM_AAC);
+        pes_option_t option;
+        option.length = 0;
+        for (int i = 0; i < 4; i++)
+            ts.pes(pes_make(PES_SID_AUDIO, fill(300, i), 0 == i ? pts_of(0) : -1, dts_of(0), option), 9, step);
+        frames = ts_demux(ts.packets);
+        REQUIRE(3 == frames.size());
+        for (int i = 0; i < 3; i++)
+            require_frame(frames[i], PSI_STREAM_AAC, pts_of(0), dts_of(0), fill(300, i));
+    }
+}
+
 static void mpeg1_pes_header_test()
 {
     const int64_t pts = INT64_C(0x123456789), dts = INT64_C(0x102345678);
@@ -788,6 +902,7 @@ static void size_limit_test()
 
 extern "C" void mpeg_packet_test(void)
 {
+    pes_header_test();
     mpeg1_pes_header_test();
     ts_packet_test();
     ts_continuity_test();
