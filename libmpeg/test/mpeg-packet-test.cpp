@@ -234,6 +234,7 @@ struct receiver_t
 static int on_ts(void* param, int /*program*/, int /*stream*/, int codecid, int flags, int64_t pts, int64_t dts, const void* data, size_t bytes)
 {
     receiver_t* receiver = (receiver_t*)param;
+    REQUIRE(bytes > 0);
     frame_t frame = { codecid, flags, pts, dts, std::string((const char*)data, bytes) };
     receiver->frames.push_back(frame);
     return receiver->error == receiver->frames.size() ? -7 : 0;
@@ -244,7 +245,7 @@ static int on_ps(void* param, int stream, int codecid, int flags, int64_t pts, i
     return on_ts(param, 0, stream, codecid, flags, pts, dts, data, bytes);
 }
 
-static frames_t ts_demux(const std::vector<std::string>& packets, size_t error = 0)
+static frames_t ts_demux(const std::vector<std::string>& packets, size_t error = 0, bool flush = true)
 {
     receiver_t receiver;
     receiver.error = error;
@@ -256,8 +257,8 @@ static frames_t ts_demux(const std::vector<std::string>& packets, size_t error =
         REQUIRE(0 == ts_demuxer_input(ts, p, packets[i].size()) || error);
         free(p);
     }
-    ts_demuxer_flush(ts);
-    ts_demuxer_flush(ts);
+    for (int i = 0; flush && i < 2; i++)
+        ts_demuxer_flush(ts);
     ts_demuxer_destroy(ts);
     return receiver.frames;
 }
@@ -761,8 +762,77 @@ static void ts_continuity_test()
     }
 }
 
+static void ts_flags_test()
+{
+    static const int codecs[] = { PSI_STREAM_H264, PSI_STREAM_H265, PSI_STREAM_H266, PSI_STREAM_MPEG1, PSI_STREAM_MPEG2, PSI_STREAM_MPEG4, PSI_STREAM_AAC };
+    static const int lost = MPEG_FLAG_PACKET_LOST | MPEG_FLAG_PACKET_CORRUPT;
+    for (size_t c = 0; c < sizeof(codecs) / sizeof(codecs[0]); c++)
+    {
+        // a packet inside the second frame is lost
+        ts_writer ts(codecs[c]);
+        const int sid = PSI_STREAM_AAC == codecs[c] ? PES_SID_AUDIO : PES_SID_VIDEO;
+        for (int i = 0; i < 5; i++)
+            ts.pes(pes_make(sid, video_frame(codecs[c], 0, 800), pts_of(i), dts_of(i)));
+        const size_t n = (ts.packets.size() - 2) / 5;
+        ts.packets.erase(ts.packets.begin() + 2 + n + 2);
+        frames_t frames = ts_demux(ts.packets);
+        REQUIRE(4 <= frames.size());
+        REQUIRE(MPEG_FLAG_PACKET_LOST == (lost & frames[0].flags) && lost == (lost & frames[1].flags));
+        REQUIRE(MPEG_FLAG_PACKET_LOST == (lost & frames[2].flags) && 0 == (lost & frames[3].flags));
+    }
+
+    // data_alignment_indicator
+    ts_writer ts(PSI_STREAM_AAC);
+    for (int i = 0; i < 4; i++)
+    {
+        std::string pes = pes_make(PES_SID_AUDIO, fill(300, i), pts_of(i), dts_of(i));
+        pes[6] |= (i & 1) << 2;
+        ts.pes(pes);
+    }
+    frames_t frames = ts_demux(ts.packets);
+    REQUIRE(4 == frames.size());
+    for (int i = 0; i < 4; i++)
+        REQUIRE((i & 1 ? MPEG_FLAG_IDR_FRAME : 0) == (MPEG_FLAG_IDR_FRAME & frames[i].flags));
+}
+
+// the rest of an invalid/incomplete PES header isn't a part of the next one
+static void ts_pes_header_reset_test()
+{
+    const std::string valid = pes_make(PES_SID_AUDIO, fill(100, 9), pts_of(9), dts_of(9)).substr(1);
+    for (int k = 0; k < 2; k++)
+    {
+        ts_writer ts(PSI_STREAM_AAC);
+        ts.pes(pes_make(PES_SID_AUDIO, fill(100, 0), pts_of(0), dts_of(0)));
+        const size_t n = ts.packets.size();
+        const size_t first = 0 == k ? 176 : 5; // invalid header or lost packet
+        pes_option_t option;
+        option.length = 0 == k ? 1 : -1;
+        std::string pes = pes_make(PES_SID_AUDIO, fill(184 * 2, 1), pts_of(1), dts_of(1), option);
+        pes.resize(first + 184 * k);
+        ts.pes(pes + valid, 1 == k ? 5 : 0, 1 == k ? 5 : 0);
+        if (1 == k)
+            ts.packets.erase(ts.packets.begin() + n + 1);
+        ts.pes(pes_make(PES_SID_AUDIO, fill(100, 2), pts_of(2), dts_of(2)));
+        frames_t frames = ts_demux(ts.packets);
+        REQUIRE(2 == frames.size());
+        require_frame(frames[0], PSI_STREAM_AAC, pts_of(0), dts_of(0), fill(100, 0));
+        require_frame(frames[1], PSI_STREAM_AAC, pts_of(2), dts_of(2), fill(100, 2));
+    }
+}
+
 static void ts_adaptation_field_test()
 {
+    // no payload
+    static const int pids[] = { 0, 0x11, PID_PMT, PID_AV };
+    for (int i = 0; i < 8; i++)
+    {
+        ts_writer ts(PSI_STREAM_AAC);
+        ts.packets.push_back(bytes({ 0x47, (i / 4 << 6) | (pids[i % 4] >> 8), pids[i % 4] & 0xFF, 0x30, 183, 0x00 }) + fill(182, 0xFF));
+        ts.pes(pes_make(PES_SID_AUDIO, fill(300, 1), pts_of(0), dts_of(0)));
+        frames_t frames = ts_demux(ts.packets);
+        REQUIRE(1 == frames.size() && fill(300, 1) == frames[0].data);
+    }
+
     // invalid adaptation_field_length, any flags
     for (int control = 0; control < 4; control++)
     {
@@ -817,6 +887,16 @@ static void ts_pes_packet_length_test()
     static const int codecs[] = { PSI_STREAM_AAC, PSI_STREAM_PRIVATE_DATA, PSI_STREAM_AV1 };
     static const int sids[] = { PES_SID_AUDIO, PES_SID_PRIVATE_1, PES_SID_VIDEO + 1 };
     static const int less[] = { 1, 8, 74, 100, 200, 300, 500 };
+
+    // the complete packet is output at once, any length
+    for (size_t n = 1; n < 400; n++)
+    {
+        ts_writer ts(PSI_STREAM_AAC);
+        ts.pes(pes_make(PES_SID_AUDIO, fill(n, 0), pts_of(0), dts_of(0)));
+        frames_t frames = ts_demux(ts.packets, 0, false);
+        REQUIRE(1 == frames.size() && fill(n, 0) == frames[0].data);
+    }
+
     for (size_t k = 0; k < 3; k++)
     {
         for (size_t j = 0; j < sizeof(less) / sizeof(less[0]); j++)
@@ -1074,6 +1154,22 @@ static void codec_change_test()
         }
     }
 
+    // the last frame of any size
+    for (size_t n = 0; n < 3; n++)
+    {
+        size_t consume;
+        receiver_t receiver;
+        struct pes_t pes;
+        memset(&pes, 0, sizeof(pes));
+        pes.codecid = PSI_STREAM_MPEG4;
+        const std::string data = fill(n, 0), mpeg2 = mpeg12_frame(PSI_STREAM_MPEG2, 0, 10);
+        REQUIRE(0 == pes_packet(&pes.pkt, &pes, data.data(), data.size(), &consume, 1, on_ts, &receiver));
+        pes.codecid = PSI_STREAM_MPEG2;
+        REQUIRE(0 == pes_packet(&pes.pkt, &pes, mpeg2.data(), mpeg2.size(), &consume, 1, on_ts, &receiver));
+        REQUIRE((n > 0 ? 1 : 0) == receiver.frames.size() && (0 == n || data == receiver.frames[0].data));
+        free(pes.pkt.data);
+    }
+
     // PSM: H.264 -> H.265, but MPEG-2 data
     size_t consume;
     receiver_t receiver;
@@ -1123,23 +1219,29 @@ static void codec_change_parameter_sets_test()
     }
 
 #if defined(MPEG_KEDA_H265_FROM_H264)
-    // the same option as libmpeg.a. PSM: H.265 -> H.264, but H.265 data
-    size_t consume;
-    receiver_t receiver;
-    struct pes_t pes;
-    memset(&pes, 0, sizeof(pes));
-    for (int i = 0; i < 6; i++)
+    // the same option as libmpeg.a. PSM: H.265 -> H.264, but H.265 data, or H.264 data
+    for (int k = 0; k < 2; k++)
     {
-        pes.codecid = 0 == i ? PSI_STREAM_H265 : PSI_STREAM_H264;
-        pes.pts = pes.dts = pts_of(i);
-        // looks like MPEG-2, it isn't a new codec
-        const std::string data = h26x_frame(PSI_STREAM_H265, i % 3, 10) + (2 == i ? bytes({ 0x00, 0x00, 0x01, 0xB5, 0x10, 0x01 }) : std::string());
-        REQUIRE(0 == pes_packet(&pes.pkt, &pes, data.data(), data.size(), &consume, 1, on_ts, &receiver));
+        size_t consume;
+        receiver_t receiver;
+        struct pes_t pes;
+        memset(&pes, 0, sizeof(pes));
+        for (int i = 0; i < 6; i++)
+        {
+            pes.codecid = 0 == i ? PSI_STREAM_H265 : PSI_STREAM_H264;
+            pes.pts = pes.dts = pts_of(i);
+            // looks like MPEG-2/MPEG-1, it isn't a new codec
+            const std::string tail = 2 == i ? bytes({ 0x00, 0x00, 0x01, 0xB5, 0x10, 0x01 })
+                : 4 == i ? bytes({ 0x00, 0x00, 0x01, 0xB3, 0x16, 0x01, 0x00, 0x13, 0x00, 0x00, 0x01, 0x00, 0x00, 0x08, 0xFF, 0xFF }) : std::string();
+            const std::string data = 0 == k || 0 == i ? h26x_frame(PSI_STREAM_H265, i % 3, 10) + tail : h26x_frame(PSI_STREAM_H264, i % 3, 10);
+            REQUIRE(0 == pes_packet(&pes.pkt, &pes, data.data(), data.size(), &consume, 1, on_ts, &receiver));
+        }
+        REQUIRE(1 == k || 5 == receiver.frames.size());
+        for (size_t i = 0; 0 == k && i < receiver.frames.size(); i++)
+            REQUIRE(PSI_STREAM_H265 == receiver.frames[i].codecid && pts_of((int)i) == receiver.frames[i].pts);
+        REQUIRE((0 == k ? PSI_STREAM_H265 : PSI_STREAM_H264) == receiver.frames.back().codecid); // detected by the next key frame
+        free(pes.pkt.data);
     }
-    REQUIRE(5 == receiver.frames.size());
-    for (int i = 0; i < 5; i++)
-        REQUIRE(PSI_STREAM_H265 == receiver.frames[i].codecid && pts_of(i) == receiver.frames[i].pts);
-    free(pes.pkt.data);
 #endif
 }
 
@@ -1157,6 +1259,7 @@ static void size_limit_test()
         pes.sid = PES_SID_VIDEO;
 
         std::string data = video_frame(codecs[c], 0, 10);
+        REQUIRE(0 == pes_packet(&pes.pkt, &pes, data.data(), 0, &consume, 1, on_ts, &receiver)); // empty
         REQUIRE(0 == pes_packet(&pes.pkt, &pes, data.data(), data.size(), &consume, 1, on_ts, &receiver));
         data = fill(1024 * 1024, 0);
         for (int i = 0; i < 11; i++)
@@ -1231,6 +1334,41 @@ static void pes_header_boundary_test()
         free(p);
     }
 
+    // PTS only, the payload looks like DTS
+    {
+        struct pes_t pes;
+        struct mpeg_bits_t reader;
+        memset(&pes, 0, sizeof(pes));
+        const std::string s = pes_make(PES_SID_AUDIO, bytes({ 0x11, 0x00, 0x01, 0x00, 0x01 }), pts_of(1), pts_of(1)).substr(4);
+        mpeg_bits_init(&reader, s.data(), s.size());
+        REQUIRE(MPEG_ERROR_OK == pes_read_header(&pes, &reader) && 2 == pes.PTS_DTS_flags);
+        REQUIRE(pts_of(1) == pes.pts && pts_of(1) == pes.dts && s.size() - 5 == mpeg_bits_tell(&reader));
+    }
+
+    // 33 bits
+    static const int64_t timestamps[] = { 0, 1, 0x40000000LL, 0x80000000LL, 0x100000000LL, 0x155555555LL, 0x0AAAAAAAALL, 0x1FFFFFFFFLL };
+    for (size_t i = 0; i < sizeof(timestamps) / sizeof(timestamps[0]); i++)
+    {
+        struct pes_t pes;
+        struct mpeg_bits_t reader;
+        memset(&pes, 0, sizeof(pes));
+        const std::string s = pes_make(PES_SID_AUDIO, std::string(), timestamps[i], timestamps[7 - i]).substr(4);
+        mpeg_bits_init(&reader, s.data(), s.size());
+        REQUIRE(MPEG_ERROR_OK == pes_read_header(&pes, &reader) && timestamps[i] == pes.pts && timestamps[7 - i] == pes.dts);
+    }
+
+    // stuffing bytes only, without ESCR and ES_rate
+    {
+        struct pes_t pes;
+        struct mpeg_bits_t reader;
+        memset(&pes, 0, sizeof(pes));
+        std::string s = pes_make(PES_SID_AUDIO, fill(9, 0xFF), pts_of(1), dts_of(1)).substr(4);
+        s[4] += 9;
+        mpeg_bits_init(&reader, s.data(), s.size());
+        REQUIRE(MPEG_ERROR_OK == pes_read_header(&pes, &reader) && s.size() == mpeg_bits_tell(&reader));
+        REQUIRE(pts_of(1) == pes.pts && dts_of(1) == pes.dts && 0 == pes.ESCR_base && 0 == pes.ES_rate);
+    }
+
     // ESCR and ES_rate: 6 and 3 bytes, ignored if the header is too short
     option.flags = PES_ESCR | PES_ES_RATE;
     for (int n = 0; n <= 9; n++)
@@ -1270,6 +1408,7 @@ static void mpeg_video_detect_test()
     REQUIRE(5 == codec_detect(sequence + user + mpeg12_gop() + picture));
     REQUIRE(0 == codec_detect(sequence + user + mpeg12_gop()));
     REQUIRE(0 == codec_detect(user + mpeg12_gop() + picture));
+    REQUIRE(0 == codec_detect(sequence + bytes({ 0x00, 0x00, 0x01, 0xB5, 0x23, 0x05 }) + picture)); // not the sequence extension
     for (size_t i = 1; i < sequence.size(); i++)
         REQUIRE(0 == codec_detect(sequence.substr(0, i)));
 
@@ -1376,17 +1515,38 @@ static void codec_detect_packet_test()
     }
 
     // error from the handler
-    size_t consume;
-    receiver_t receiver;
-    receiver.error = 1;
-    struct pes_t pes;
-    memset(&pes, 0, sizeof(pes));
-    pes.sid = PES_SID_VIDEO;
-    std::string data = mpeg12_frame(PSI_STREAM_MPEG2, 0, 10) + mpeg12_frame(PSI_STREAM_MPEG2, 1, 10);
-    REQUIRE(0 == pes_packet(&pes.pkt, &pes, data.data(), data.size(), &consume, 1, on_ts, &receiver));
-    REQUIRE(-7 == pes_packet(&pes.pkt, &pes, data.data(), data.size(), &consume, 1, on_ts, &receiver));
-    REQUIRE(1 == receiver.frames.size());
-    free(pes.pkt.data);
+    static const int codecs[] = { PSI_STREAM_MPEG2, PSI_STREAM_H264, PSI_STREAM_H265, PSI_STREAM_H266 };
+    for (size_t c = 0; c < sizeof(codecs) / sizeof(codecs[0]); c++)
+    {
+        size_t consume;
+        receiver_t receiver;
+        receiver.error = 1;
+        struct pes_t pes;
+        memset(&pes, 0, sizeof(pes));
+        pes.sid = PES_SID_VIDEO;
+        std::string data = video_frame(codecs[c], 0, 10) + video_frame(codecs[c], 1, 10);
+        REQUIRE(0 == pes_packet(&pes.pkt, &pes, data.data(), data.size(), &consume, 1, on_ts, &receiver));
+        REQUIRE(-7 == pes_packet(&pes.pkt, &pes, data.data(), data.size(), &consume, 1, on_ts, &receiver));
+        REQUIRE(1 == receiver.frames.size() && codecs[c] == receiver.frames[0].codecid);
+        free(pes.pkt.data);
+    }
+
+    // a pack start code crosses two inputs, find the next one from the first byte of the new input
+    for (size_t n = 1; n < 5; n++)
+    {
+        size_t consume;
+        receiver_t receiver;
+        struct pes_t pes;
+        memset(&pes, 0, sizeof(pes));
+        pes.sid = PES_SID_VIDEO;
+        pes.codecid = PSI_STREAM_H264;
+        const std::string first = h26x_frame(PSI_STREAM_H264, 0, 10) + bytes({ 0x00, 0x00, 0x01, 0xBA }), data = first.substr(first.size() - n) + ps_pack();
+        REQUIRE(0 == pes_packet(&pes.pkt, &pes, first.data(), first.size() - n, &consume, 1, on_ts, &receiver));
+        REQUIRE(first.size() - n == consume);
+        REQUIRE(0 == pes_packet(&pes.pkt, &pes, data.data(), data.size(), &consume, 0, on_ts, &receiver) && 0 == consume);
+        REQUIRE(0 == pes.pkt.size && receiver.frames.empty());
+        free(pes.pkt.data);
+    }
 
     // H.264 with a pack start code: lost packets in the first PES
     std::string ps = ps_pack() + pes_make(PES_SID_VIDEO, h26x_frame(PSI_STREAM_H264, 0, 100) + bytes({ 0x00, 0x00, 0x01, 0xBA }) + fill(100, 0), pts_of(0), dts_of(0));
@@ -1458,6 +1618,8 @@ extern "C" void mpeg_packet_test(void)
     h26x_flags_test();
     h26x_parameter_sets_test();
     ts_continuity_test();
+    ts_flags_test();
+    ts_pes_header_reset_test();
     ts_adaptation_field_test();
     ts_pes_packet_length_test();
     mpeg12_access_unit_test();

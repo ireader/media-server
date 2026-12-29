@@ -244,7 +244,7 @@ static int mpeg_packet_h26x(struct packet_t* pkt, const struct pes_t* pes, size_
             // video data contain 00 00 01 BA
             // maybe previous packet data lost
             // r == 0: previous packet lost, new start code find
-            // r < 0: it begins before the input data(the codec is just detected), find the next one in the input data
+            // r < 0: it begins before the input data, find the next one from the beginning of the input data
             r = (p + n - pkt->data) - (pkt->size - *consume);
             *consume = r < 0 ? 0 : (r > *consume ? *consume : r);
             pkt->flags |= MPEG_FLAG_PACKET_CORRUPT;
