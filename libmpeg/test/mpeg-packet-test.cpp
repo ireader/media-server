@@ -620,6 +620,37 @@ static void h26x_split_test()
     }
 }
 
+static void h26x_truncated_frame_test()
+{
+    // only a part of the frame, maybe without any complete nalu
+    static const int codecs[] = { PSI_STREAM_H264, PSI_STREAM_H265, PSI_STREAM_H266 };
+    const std::string aud[] = { bytes({ 0x00, 0x00, 0x00, 0x01, 0x09, 0xF0 }), bytes({ 0x00, 0x00, 0x00, 0x01, 0x46, 0x01, 0x50 }), bytes({ 0x00, 0x00, 0x00, 0x01, 0x00, 0xA1, 0x18 }) };
+    for (size_t c = 0; c < 3; c++)
+    {
+        for (size_t n = 1; n < 40; n++)
+        {
+            std::string ps = ps_pack() + ps_psm(codecs[c], PES_SID_VIDEO, 1);
+            for (int i = 0; i < 6; i++)
+                ps += ps_pack() + pes_make(PES_SID_VIDEO, (aud[c] + h26x_frame(codecs[c], i, 50)).substr(0, 2 == i ? n : std::string::npos), pts_of(i), dts_of(i));
+
+            for (size_t chunk = 1; chunk < 200; chunk += 7)
+            {
+                frames_t frames = ps_demux(ps, chunk);
+                REQUIRE(4 == frames.size() || 5 == frames.size());
+                for (size_t i = 0; i < frames.size(); i++)
+                {
+                    const int k = i < 2 ? (int)i : (int)(i + 5 - frames.size());
+                    if (i > 1 && 2 == k)
+                        continue; // truncated
+                    const std::string expect = h26x_frame(codecs[c], k, 50).substr(3);
+                    REQUIRE(std::string::npos != frames[i].data.find(expect.substr(0, 40)));
+                    REQUIRE(codecs[c] == frames[i].codecid && dts_of(k) == frames[i].dts);
+                }
+            }
+        }
+    }
+}
+
 static void h26x_parameter_sets_test()
 {
     // SPS/PPS in a PES with another timestamp
@@ -1132,6 +1163,7 @@ extern "C" void mpeg_packet_test(void)
     mpeg1_pes_header_test();
     ts_packet_test();
     h26x_split_test();
+    h26x_truncated_frame_test();
     h26x_parameter_sets_test();
     ts_continuity_test();
     ts_adaptation_field_test();

@@ -192,10 +192,7 @@ static int mpeg_packet_h264_h265_filter(uint16_t program, uint16_t stream, struc
     {
         i = mpeg_h264_find_nalu(data + off, size - off, &leading);
         if (i < 0)
-        {
-            assert(0);
-            return -1;
-        }
+            return 0; // ignore, AUD only, the rest of the frame is lost
 
         //assert(0 == i - leading);
         if (PSI_STREAM_H264 == pkt->codecid ? 9 == (data[off + i] & 0x1f) : 35 == ((data[off + i] >> 1) & 0x3f))
