@@ -521,14 +521,18 @@ void h265_test()
 	h.profile = 5;
 	REQUIRE(update(v, h265_sps(h).data, 1) && 5 == v.numOfArrays);
 
+	h.vps = 3;
+	REQUIRE(update(v, h265_sps(h).data, 1) && 6 == v.numOfArrays); // the same id, another VPS
+	h.vps = 2;
+
 	// a stored parameter set is received again
 	h.sps = 0;
 	h.chroma = 2;
 	h.profile = 4;
 	std::vector<uint8_t> sps(h265_sps(h).data), vps(h265_vps(h).data);
-	REQUIRE(0 == update(&v, &sps[0], sps.size()) && 5 == v.numOfArrays && h265_sps_same(v, h));
+	REQUIRE(0 == update(&v, &sps[0], sps.size()) && 6 == v.numOfArrays && h265_sps_same(v, h));
 	v.general_profile_idc = 0;
-	REQUIRE(0 == update(&v, &vps[0], vps.size()) && 5 == v.numOfArrays && h265_same(v, h));
+	REQUIRE(0 == update(&v, &vps[0], vps.size()) && 6 == v.numOfArrays && h265_same(v, h));
 
 	// temporal layers of all VPS
 	h = h265();
@@ -568,6 +572,13 @@ void h265_test()
 	h.width = 640;
 	REQUIRE(damaged(v, h265_sps(h).data, 11)); // new content
 	REQUIRE(update(v, h265_sps(h265()).data, 0) && h265_sps_same(v, h265()));
+
+	for (int i = 2; i <= 16; i++) // the same id, another VPS
+	{
+		h.vps = i % 16;
+		REQUIRE(damaged(v, h265_sps(h).data, 10 + i));
+	}
+	h.vps = 1;
 
 	for (h.sps = 0; h.sps < 16; h.sps++)
 	{
