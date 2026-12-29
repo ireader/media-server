@@ -17,18 +17,16 @@
 /// @return -1-not found, other nalu position(after 00 00 01)
 int mpeg_h264_find_nalu(const uint8_t* p, size_t bytes, size_t* leading)
 {
-    size_t i, zeros;
-    for (zeros = i = 0; i + 2 /*naltype + 1-data*/ < bytes; i++)
+    size_t i;
+    // skip 3 bytes if p[i] isn't zero, the next 0x01 needs another two zeros
+    for (i = 2; i + 2 /*naltype + 1-data*/ < bytes; i += 0x00 != p[i] ? 3 : 1)
     {
-        if (0x01 == p[i] && zeros >= 2)
-        {
-            assert(i >= zeros);
-            if (leading)
-                *leading = (zeros > 2 ? 3 : zeros) + 1; // zeros + 0x01
-            return (int)(i + 1);
-        }
+        if (0x01 != p[i] || 0x00 != p[i - 1] || 0x00 != p[i - 2])
+            continue;
 
-        zeros = 0x00 != p[i] ? 0 : (zeros + 1);
+        if (leading)
+            *leading = (i > 2 && 0x00 == p[i - 3]) ? 4 : 3; // zeros + 0x01
+        return (int)(i + 1);
     }
 
     return -1;

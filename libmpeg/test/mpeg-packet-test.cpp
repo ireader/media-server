@@ -16,6 +16,8 @@ extern "C" {
 #include "../source/mpeg-ts-internal.h"
 #include "mpeg-ps.h"
 #include "mpeg-ts.h"
+
+int mpeg_h264_find_nalu(const uint8_t* p, size_t bytes, size_t* leading);
 }
 
 // check in release build too
@@ -303,6 +305,35 @@ static void require_frame(const frame_t& frame, int codecid, int64_t pts, int64_
     REQUIRE(dts == frame.dts);
     REQUIRE(data == frame.data);
     REQUIRE(0 == (MPEG_FLAG_PACKET_CORRUPT & frame.flags));
+}
+
+static void find_nalu_test()
+{
+    // all combinations of 00/01/02 bytes
+    for (size_t n = 0, total = 1; n <= 9; n++, total *= 3)
+    {
+        for (size_t v = 0; v < total; v++)
+        {
+            std::string s;
+            for (size_t i = 0, x = v; i < n; i++, x /= 3)
+                s.push_back((char)(x % 3));
+
+            int expect = -1;
+            size_t zeros = 0;
+            for (size_t i = 0; i + 2 < n && expect < 0; i++)
+            {
+                if (1 == s[i] && zeros >= 2)
+                    expect = (int)i + 1;
+                else
+                    zeros = 0 == s[i] ? zeros + 1 : 0;
+            }
+
+            size_t leading = 0;
+            std::vector<uint8_t> data(s.begin(), s.end());
+            REQUIRE(expect == mpeg_h264_find_nalu(data.data(), n, &leading));
+            REQUIRE(expect < 0 || leading == (zeros > 2 ? 4U : 3U));
+        }
+    }
 }
 
 static void pes_header_test()
@@ -1048,6 +1079,7 @@ static void ps_mpeg12_join_test()
 
 extern "C" void mpeg_packet_test(void)
 {
+    find_nalu_test();
     pes_header_test();
     mpeg1_pes_header_test();
     ts_packet_test();
