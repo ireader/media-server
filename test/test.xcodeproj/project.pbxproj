@@ -96,6 +96,7 @@
 		46C5B4E02183EF6300419E57 /* mpeg-ps-dec-test.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 46C5B4DC2183EF6300419E57 /* mpeg-ps-dec-test.cpp */; };
 		46C5B4E12183EF6300419E57 /* mpeg-ps-test.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 46C5B4DD2183EF6300419E57 /* mpeg-ps-test.cpp */; };
 		46C5B4E22183EF6300419E57 /* mpeg-ts-dec-test.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 46C5B4DE2183EF6300419E57 /* mpeg-ts-dec-test.cpp */; };
+		46A3990026F0000100A39901 /* mpeg-packet-test.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 46A3990026F0000100A39900 /* mpeg-packet-test.cpp */; };
 		46C5B4E32183EF6300419E57 /* mpeg-ts-test.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 46C5B4DF2183EF6300419E57 /* mpeg-ts-test.cpp */; };
 		46C5B4EC2183EF6E00419E57 /* mov-file-buffer.c in Sources */ = {isa = PBXBuildFile; fileRef = 46C5B4E42183EF6E00419E57 /* mov-file-buffer.c */; };
 		46C5B4ED2183EF6E00419E57 /* mov-2-flv.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 46C5B4E52183EF6E00419E57 /* mov-2-flv.cpp */; };
@@ -251,6 +252,7 @@
 		46C5B4DC2183EF6300419E57 /* mpeg-ps-dec-test.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = "mpeg-ps-dec-test.cpp"; path = "../libmpeg/test/mpeg-ps-dec-test.cpp"; sourceTree = "<group>"; };
 		46C5B4DD2183EF6300419E57 /* mpeg-ps-test.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = "mpeg-ps-test.cpp"; path = "../libmpeg/test/mpeg-ps-test.cpp"; sourceTree = "<group>"; };
 		46C5B4DE2183EF6300419E57 /* mpeg-ts-dec-test.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = "mpeg-ts-dec-test.cpp"; path = "../libmpeg/test/mpeg-ts-dec-test.cpp"; sourceTree = "<group>"; };
+		46A3990026F0000100A39900 /* mpeg-packet-test.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = "mpeg-packet-test.cpp"; path = "../libmpeg/test/mpeg-packet-test.cpp"; sourceTree = "<group>"; };
 		46C5B4DF2183EF6300419E57 /* mpeg-ts-test.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = "mpeg-ts-test.cpp"; path = "../libmpeg/test/mpeg-ts-test.cpp"; sourceTree = "<group>"; };
 		46C5B4E42183EF6E00419E57 /* mov-file-buffer.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = "mov-file-buffer.c"; path = "../libmov/test/mov-file-buffer.c"; sourceTree = "<group>"; };
 		46C5B4E52183EF6E00419E57 /* mov-2-flv.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = "mov-2-flv.cpp"; path = "../libmov/test/mov-2-flv.cpp"; sourceTree = "<group>"; };
@@ -497,6 +499,7 @@
 				46C5B4DC2183EF6300419E57 /* mpeg-ps-dec-test.cpp */,
 				46C5B4DD2183EF6300419E57 /* mpeg-ps-test.cpp */,
 				46C5B4DE2183EF6300419E57 /* mpeg-ts-dec-test.cpp */,
+				46A3990026F0000100A39900 /* mpeg-packet-test.cpp */,
 				46C5B4DF2183EF6300419E57 /* mpeg-ts-test.cpp */,
 			);
 			name = libmpeg;
@@ -725,6 +728,7 @@
 				46C5B5002183EF8900419E57 /* amf0-test.c in Sources */,
 				46C5B4D32183EF5700419E57 /* rtmp-play-aio-test.cpp in Sources */,
 				46C5B4E22183EF6300419E57 /* mpeg-ts-dec-test.cpp in Sources */,
+				46A3990026F0000100A39901 /* mpeg-packet-test.cpp in Sources */,
 				4680238025997C4200AD5A52 /* rtsp-demuxer.c in Sources */,
 				46BC16E826995E160008446D /* h265-flv-test.cpp in Sources */,
 				46C5B4D02183EF5700419E57 /* rtmp-play-test.cpp in Sources */,

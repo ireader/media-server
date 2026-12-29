@@ -34,7 +34,7 @@ jobs:
           mpeg_archive="$(find libmpeg -path '*/libmpeg.a' -print -quit)"
           test -n "${mpeg_archive}"
           g++ -std=c++11 -Ilibmpeg/include -Ilibmpeg/source \
-            -DMPEG_PACKET_TEST_MAIN \
+            -DMPEG_PACKET_TEST_MAIN -DMPEG_KEDA_H265_FROM_H264 \
             libmpeg/test/mpeg-packet-test.cpp "${mpeg_archive}" \
             -o /tmp/mpeg-packet-test
           /tmp/mpeg-packet-test
