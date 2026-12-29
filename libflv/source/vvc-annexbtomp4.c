@@ -59,26 +59,18 @@ static size_t vvc_rbsp_decode(const uint8_t* nalu, size_t bytes, uint8_t* sodb, 
 static uint8_t vvc_vps_id(const uint8_t* rbsp, size_t bytes, struct mpeg4_vvc_t* vvc, uint8_t* ptr, size_t len)
 {
 	size_t sodb;
-	uint8_t vps;
-	uint8_t vps_max_layers_minus1;
-	uint8_t vps_max_sub_layers_minus1;
 
 	sodb = vvc_rbsp_decode(rbsp, bytes, ptr, len);
 	if (sodb < 4)
 		return 0xFF;
 
-	vps = ptr[2] >> 4;  // 2-nalu type
-	vps_max_layers_minus1 = (ptr[3] >> 2) & 0x3F;
-	vps_max_sub_layers_minus1 = ((ptr[3] & 0x3) << 2) | ((ptr[4] >> 7) & 0x01);
-
-	return vps;
+	return ptr[2] >> 4;  // 2-nalu type
 }
 
-static uint8_t vvc_sps_id(const uint8_t* rbsp, size_t bytes, struct mpeg4_vvc_t* vvc, uint8_t* ptr, size_t len, uint8_t* vps)
+static uint8_t vvc_sps_id(const uint8_t* rbsp, size_t bytes, uint8_t* ptr, size_t len, uint8_t* vps, uint8_t* chroma_format_idc)
 {
 	size_t sodb;
 	uint8_t sps;
-	uint8_t sps_max_sub_layers_minus1;
 
 	sodb = vvc_rbsp_decode(rbsp, bytes, ptr, len);
 	if (sodb < 12 + 3)
@@ -86,8 +78,7 @@ static uint8_t vvc_sps_id(const uint8_t* rbsp, size_t bytes, struct mpeg4_vvc_t*
 
 	sps = (ptr[2] >> 4) & 0x0F;  // 2-nalu type
 	*vps = ptr[2] & 0x0F;
-	sps_max_sub_layers_minus1 = (ptr[3] >> 5) & 0x07;
-	vvc->chroma_format_idc = (ptr[3] >> 3) & 0x03;
+	*chroma_format_idc = (ptr[3] >> 3) & 0x03;
 
 	return sps;
 }
@@ -199,13 +190,9 @@ static int h266_vps_copy(struct mpeg4_vvc_t* vvc, const uint8_t* nalu, size_t by
 	int i;
 	uint8_t vpsid;
 
-	if (bytes < 3)
-	{
-		assert(0);
-		return -1; // invalid length
-	}
-
 	vpsid = vvc_vps_id(nalu, bytes, vvc, vvc->data + vvc->off, sizeof(vvc->data) - vvc->off);
+	if (0xFF == vpsid)
+		return -1;
 	for (i = 0; i < vvc->numOfArrays; i++)
 	{
 		if (H266_NAL_VPS == vvc->nalu[i].type && vpsid == vvc_vps_id(vvc->nalu[i].data, vvc->nalu[i].bytes, vvc, vvc->data + vvc->off, sizeof(vvc->data) - vvc->off))
@@ -218,31 +205,24 @@ static int h266_vps_copy(struct mpeg4_vvc_t* vvc, const uint8_t* nalu, size_t by
 static int h266_sps_copy(struct mpeg4_vvc_t* vvc, const uint8_t* nalu, size_t bytes)
 {
 	int i;
+	int r;
 	uint8_t spsid;
-	uint8_t spsid2;
 	uint8_t vpsid, vpsid2;
+	uint8_t chroma, chroma2;
 
-	if (bytes < 13 + 2)
-	{
-		assert(0);
-		return -1; // invalid length
-	}
-
-	spsid = vvc_sps_id(nalu, bytes, vvc, vvc->data + vvc->off, sizeof(vvc->data) - vvc->off, &vpsid);
+	spsid = vvc_sps_id(nalu, bytes, vvc->data + vvc->off, sizeof(vvc->data) - vvc->off, &vpsid, &chroma);
 	if (0xFF == spsid)
 		return -1;
 	for (i = 0; i < vvc->numOfArrays; i++)
 	{
-		if (H266_NAL_SPS != vvc->nalu[i].type)
-			continue;
-		spsid2 = vvc_sps_id(vvc->nalu[i].data, vvc->nalu[i].bytes, vvc, vvc->data + vvc->off, sizeof(vvc->data) - vvc->off, &vpsid2);
-		if (0xFF == spsid2)
-			continue;
-		if (spsid == spsid2 && vpsid == vpsid2)
-			return mpeg4_vvc_update2(vvc, i, nalu, bytes);
+		if (H266_NAL_SPS == vvc->nalu[i].type && spsid == vvc_sps_id(vvc->nalu[i].data, vvc->nalu[i].bytes, vvc->data + vvc->off, sizeof(vvc->data) - vvc->off, &vpsid2, &chroma2) && vpsid == vpsid2)
+			break;
 	}
 
-	return mpeg4_vvc_add(vvc, H266_NAL_SPS, nalu, bytes);
+	r = i < vvc->numOfArrays ? mpeg4_vvc_update2(vvc, i, nalu, bytes) : mpeg4_vvc_add(vvc, H266_NAL_SPS, nalu, bytes);
+	if (r >= 0)
+		vvc->chroma_format_idc = chroma;
+	return r;
 }
 
 static int h266_pps_copy(struct mpeg4_vvc_t* vvc, const uint8_t* nalu, size_t bytes)
@@ -250,40 +230,20 @@ static int h266_pps_copy(struct mpeg4_vvc_t* vvc, const uint8_t* nalu, size_t by
 	int i;
 	int r;
 	uint8_t ppsid;
-	uint8_t ppsid2;
 	uint8_t spsid, spsid2;
 	uint16_t width, width2;
 	uint16_t height, height2;
-
-	if (bytes < 1 + 2)
-	{
-		assert(0);
-		return -1; // invalid length
-	}
 
 	ppsid = vvc_pps_id(nalu, bytes, vvc->data + vvc->off, sizeof(vvc->data) - vvc->off, &spsid, &width, &height);
 	if (0xFF == ppsid)
 		return -1;
 	for (i = 0; i < vvc->numOfArrays; i++)
 	{
-		if (H266_NAL_PPS != vvc->nalu[i].type)
-			continue;
-		ppsid2 = vvc_pps_id(vvc->nalu[i].data, vvc->nalu[i].bytes, vvc->data + vvc->off, sizeof(vvc->data) - vvc->off, &spsid2, &width2, &height2);
-		if (0xFF == ppsid2)
-			continue;
-		if (ppsid == ppsid2 && spsid == spsid2)
-		{
-			r = mpeg4_vvc_update2(vvc, i, nalu, bytes);
-			if (r >= 0)
-			{
-				vvc->max_picture_width = width;
-				vvc->max_picture_height = height;
-			}
-			return r;
-		}
+		if (H266_NAL_PPS == vvc->nalu[i].type && ppsid == vvc_pps_id(vvc->nalu[i].data, vvc->nalu[i].bytes, vvc->data + vvc->off, sizeof(vvc->data) - vvc->off, &spsid2, &width2, &height2) && spsid == spsid2)
+			break;
 	}
 
-	r = mpeg4_vvc_add(vvc, H266_NAL_PPS, nalu, bytes);
+	r = i < vvc->numOfArrays ? mpeg4_vvc_update2(vvc, i, nalu, bytes) : mpeg4_vvc_add(vvc, H266_NAL_PPS, nalu, bytes);
 	if (r >= 0)
 	{
 		vvc->max_picture_width = width;

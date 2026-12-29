@@ -146,7 +146,6 @@ static uint8_t hevc_vps_id(const uint8_t* rbsp, size_t bytes, struct hevc_vps_in
 	if (sodb < 16 + 2)
 		return 0xFF;
 
-	memset(info, 0, sizeof(*info));
 	vps = ptr[2] >> 4;  // 2-nalu type
 	vps_max_sub_layers_minus1 = (ptr[3] >> 1) & 0x07;
 	vps_temporal_id_nesting_flag = ptr[3] & 0x01;
@@ -197,11 +196,7 @@ static uint8_t hevc_sps_id(const uint8_t* rbsp, size_t bytes, struct hevc_sps_in
 		return 0xFF;
 	info->chromaFormat = (uint8_t)chroma_format;
 	if (3 == chroma_format)
-	{
-		if (n / 8 >= sodb)
-			return 0xFF;
 		n++;
-	}
 	if (mpeg4_h264_read_ue(ptr, sodb, &n, &value) < 0 // pic_width_in_luma_samples
 		|| mpeg4_h264_read_ue(ptr, sodb, &n, &value) < 0) // pic_height_in_luma_samples
 		return 0xFF;
@@ -316,15 +311,8 @@ static int h265_vps_copy(struct mpeg4_hevc_t* hevc, const uint8_t* nalu, size_t 
 	int i;
 	int r;
 	uint8_t vpsid;
-	uint8_t vpsid2;
 	struct hevc_vps_info_t parsed;
 	struct hevc_vps_info_t parsed2;
-
-	if (bytes < 3)
-	{
-		assert(0);
-		return -1; // invalid length
-	}
 
 	vpsid = hevc_vps_id(nalu, bytes, &parsed, hevc->data + hevc->off, sizeof(hevc->data)-hevc->off);
 	if (0xFF == vpsid)
@@ -333,17 +321,11 @@ static int h265_vps_copy(struct mpeg4_hevc_t* hevc, const uint8_t* nalu, size_t 
 	{
 		if (H265_NAL_VPS != hevc->nalu[i].type)
 			continue;
-		vpsid2 = hevc_vps_id(hevc->nalu[i].data, hevc->nalu[i].bytes, &parsed2, hevc->data + hevc->off, sizeof(hevc->data) - hevc->off);
-		if (vpsid == vpsid2)
-		{
-			r = mpeg4_hevc_update2(hevc, i, nalu, bytes);
-			if (r >= 0)
-				hevc_vps_apply(hevc, &parsed);
-			return r;
-		}
+		if (vpsid == hevc_vps_id(hevc->nalu[i].data, hevc->nalu[i].bytes, &parsed2, hevc->data + hevc->off, sizeof(hevc->data) - hevc->off))
+			break;
 	}
 
-	r = mpeg4_hevc_add(hevc, H265_NAL_VPS, nalu, bytes);
+	r = i < hevc->numOfArrays ? mpeg4_hevc_update2(hevc, i, nalu, bytes) : mpeg4_hevc_add(hevc, H265_NAL_VPS, nalu, bytes);
 	if (r >= 0)
 		hevc_vps_apply(hevc, &parsed);
 	return r;
@@ -354,16 +336,9 @@ static int h265_sps_copy(struct mpeg4_hevc_t* hevc, const uint8_t* nalu, size_t 
 	int i;
 	int r;
 	uint8_t spsid;
-	uint8_t spsid2;
 	uint8_t vpsid, vpsid2;
 	struct hevc_sps_info_t parsed;
 	struct hevc_sps_info_t parsed2;
-
-	if (bytes < 13 + 2)
-	{
-		assert(0);
-		return -1; // invalid length
-	}
 
 	spsid = hevc_sps_id(nalu, bytes, &parsed, hevc->data + hevc->off, sizeof(hevc->data) - hevc->off, &vpsid);
 	if (0xFF == spsid)
@@ -372,19 +347,11 @@ static int h265_sps_copy(struct mpeg4_hevc_t* hevc, const uint8_t* nalu, size_t 
 	{
 		if (H265_NAL_SPS != hevc->nalu[i].type)
 			continue;
-		spsid2 = hevc_sps_id(hevc->nalu[i].data, hevc->nalu[i].bytes, &parsed2, hevc->data + hevc->off, sizeof(hevc->data) - hevc->off, &vpsid2);
-		if (0xFF == spsid2)
-			continue;
-		if (spsid == spsid2 && vpsid == vpsid2)
-		{
-			r = mpeg4_hevc_update2(hevc, i, nalu, bytes);
-			if (r >= 0)
-				hevc_sps_apply(hevc, &parsed);
-			return r;
-		}
+		if (spsid == hevc_sps_id(hevc->nalu[i].data, hevc->nalu[i].bytes, &parsed2, hevc->data + hevc->off, sizeof(hevc->data) - hevc->off, &vpsid2) && vpsid == vpsid2)
+			break;
 	}
 
-	r = mpeg4_hevc_add(hevc, H265_NAL_SPS, nalu, bytes);
+	r = i < hevc->numOfArrays ? mpeg4_hevc_update2(hevc, i, nalu, bytes) : mpeg4_hevc_add(hevc, H265_NAL_SPS, nalu, bytes);
 	if (r >= 0)
 		hevc_sps_apply(hevc, &parsed);
 	return r;
@@ -394,26 +361,14 @@ static int h265_pps_copy(struct mpeg4_hevc_t* hevc, const uint8_t* nalu, size_t 
 {
 	int i;
 	uint8_t ppsid;
-	uint8_t ppsid2;
 	uint8_t spsid, spsid2;
-
-	if (bytes < 1 + 2)
-	{
-		assert(0);
-		return -1; // invalid length
-	}
 
 	ppsid = hevc_pps_id(nalu, bytes, hevc, hevc->data + hevc->off, sizeof(hevc->data) - hevc->off, &spsid);
 	if (0xFF == ppsid)
 		return -1;
 	for (i = 0; i < hevc->numOfArrays; i++)
 	{
-		if (H265_NAL_PPS != hevc->nalu[i].type)
-			continue;
-		ppsid2 = hevc_pps_id(hevc->nalu[i].data, hevc->nalu[i].bytes, hevc, hevc->data + hevc->off, sizeof(hevc->data) - hevc->off, &spsid2);
-		if (0xFF == ppsid2)
-			continue;
-		if (ppsid == ppsid2 && spsid == spsid2)
+		if (H265_NAL_PPS == hevc->nalu[i].type && ppsid == hevc_pps_id(hevc->nalu[i].data, hevc->nalu[i].bytes, hevc, hevc->data + hevc->off, sizeof(hevc->data) - hevc->off, &spsid2) && spsid == spsid2)
 			return mpeg4_hevc_update2(hevc, i, nalu, bytes);
 	}
 

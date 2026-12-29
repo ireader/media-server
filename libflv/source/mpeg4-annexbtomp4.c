@@ -218,12 +218,6 @@ static int h264_sps_copy(struct mpeg4_avc_t* avc, const uint8_t* nalu, size_t by
 	uint32_t spsid;
 	uint32_t spsid2;
 
-	if (bytes < 4 + 1)
-	{
-		assert(0);
-		return -1; // invalid length
-	}
-
 	offset = 4 * 8; // 1-NALU + 3-profile+flags+level
 	if (mpeg4_h264_read_ue(nalu, bytes, &offset, &spsid) < 0 || spsid >= 32)
 		return -1;
@@ -280,12 +274,6 @@ static int h264_pps_copy(struct mpeg4_avc_t* avc, const uint8_t* nalu, size_t by
 	uint32_t spsid2;
 	uint32_t ppsid;
 	uint32_t ppsid2;
-
-	if (bytes < 1 + 1)
-	{
-		assert(0);
-		return -1; // invalid length
-	}
 
 	offset = 1 * 8; // 1-NALU
 	if (mpeg4_h264_read_ue(nalu, bytes, &offset, &ppsid) < 0
