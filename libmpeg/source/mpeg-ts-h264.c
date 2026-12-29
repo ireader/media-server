@@ -5,6 +5,7 @@
 #include <string.h>
 
 #define H264_NAL_IDR 5
+#define H264_NAL_SPS 7
 #define H264_NAL_AUD 9
 
 /// e.g. 
@@ -158,15 +159,15 @@ int mpeg_h264_find_new_access_unit(const uint8_t* data, size_t bytes, int* vcl)
     return -1;
 }
 
-/// @param[out] codec 1-h264, 2-h265
+/// @param[out] codec 1-h264, 2-h265, 3-h266, 4-mpeg4, 5-mpeg1, 6-mpeg2
 /// @return 0-ok, other-error
 int mpeg_h26x_verify(const uint8_t* data, size_t bytes, int* codec)
 {
     uint32_t h264_flags = 0x01A0U; // sps/pps/idr
     uint64_t h265_flags = 0x700000000ULL; // vps/sps/pps
-    uint32_t h266_flags = 0xC000U; // <vps/>sps/pps
+    uint32_t h266_flags = 0x18000U; // sps/pps, vps is optional
 
-    int n, count;
+    int n, count, sequence;
     size_t leading;
     uint8_t h26x[5][10];
     const uint8_t* p, * end;
@@ -189,9 +190,15 @@ int mpeg_h26x_verify(const uint8_t* data, size_t bytes, int* codec)
 
     for(n = 0; n < count; n++)
     {
-        h264_flags &= ~(1U << h26x[0][n]);
-        h265_flags &= ~(1ULL << h26x[1][n]);
-        h266_flags &= ~(1ULL << h26x[2][n]);
+        // MPEG-1/2 slices(00 00 01 01 ~ 00 00 01 AF, in order) look like H.26x nalu:
+        // 1. H.264 IDR must be after SPS
+        // 2. H.265/H.266 parameter sets: nuh_layer_id is 0 and nuh_temporal_id_plus1 is 1
+        if (H264_NAL_IDR != h26x[0][n] || 0 == (h264_flags & (1U << H264_NAL_SPS)))
+            h264_flags &= ~(1U << h26x[0][n]);
+        if (0x01 == h26x[4][n])
+            h265_flags &= ~(1ULL << h26x[1][n]);
+        if (0 == h26x[3][n] && 0x01 == (0x07 & h26x[4][n]))
+            h266_flags &= ~(1U << h26x[2][n]);
     }
     
     if (0 == h264_flags && 0 != h265_flags && 0 != h266_flags)
@@ -212,11 +219,29 @@ int mpeg_h26x_verify(const uint8_t* data, size_t bytes, int* codec)
         *codec = 3;
         return 0;
     }
-    else if (count > 0 && 0xB0 == h26x[3][0] && 0 == (0x30 & h26x[4][0]))
+
+    for (sequence = n = 0; n < count; n++)
     {
-        // match VOP start code
-        *codec = 4;
-        return 0;
+        if (0 == n && 0xB0 == h26x[3][n] && 0 == (0x30 & h26x[4][n]))
+        {
+            // match VOP start code
+            *codec = 4;
+            return 0;
+        }
+        else if (0xB5 == h26x[3][n] && 0x10 == (0xF0 & h26x[4][n]))
+        {
+            // match MPEG-2 sequence extension
+            *codec = 6;
+            return 0;
+        }
+        else if (0x00 == h26x[3][n] && sequence)
+        {
+            // match MPEG-1 sequence header + [user data] + [GOP header] + picture
+            *codec = 5;
+            return 0;
+        }
+
+        sequence = 0xB3 == h26x[3][n] || (sequence && (0xB2 == h26x[3][n] || 0xB8 == h26x[3][n]));
     }
 
     return -1;

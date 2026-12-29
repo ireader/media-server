@@ -854,6 +854,20 @@ static void codec_change_test()
     for (int i = 0; i < 8; i++)
         require_frame(frames[i], codecs[i / 2], pts_of(i / 2 * 3 + i % 2), dts_of(i / 2 * 3 + i % 2), video_frame(codecs[i / 2], i % 2, 100));
 
+    // PSM: H.264 -> H.265, but MPEG-2 data
+    size_t consume;
+    receiver_t receiver;
+    struct pes_t pes;
+    memset(&pes, 0, sizeof(pes));
+    pes.codecid = PSI_STREAM_H264;
+    std::string data = h26x_frame(PSI_STREAM_H264, 0, 10);
+    REQUIRE(0 == pes_packet(&pes.pkt, &pes, data.data(), data.size(), &consume, 1, on_ts, &receiver));
+    pes.codecid = PSI_STREAM_H265;
+    data = h26x_frame(PSI_STREAM_H264, 1, 10) + mpeg12_sequence(PSI_STREAM_MPEG2).substr(0, 22); // without user data
+    REQUIRE(0 == pes_packet(&pes.pkt, &pes, data.data(), data.size(), &consume, 1, on_ts, &receiver));
+    REQUIRE(PSI_STREAM_H264 == pes.pkt.codecid || PSI_STREAM_H265 == pes.pkt.codecid);
+    free(pes.pkt.data);
+
     // PMT: a new stream doesn't inherit anything
     struct pmt_t pmt;
     memset(&pmt, 0, sizeof(pmt));
@@ -900,6 +914,138 @@ static void size_limit_test()
     }
 }
 
+/// PS without PSM
+static void ps_codec_detect_test()
+{
+    static const int codecs[] = { PSI_STREAM_H264, PSI_STREAM_H265, PSI_STREAM_H266, PSI_STREAM_MPEG1, PSI_STREAM_MPEG2, PSI_STREAM_MPEG4 };
+    for (size_t c = 0; c < sizeof(codecs) / sizeof(codecs[0]); c++)
+    {
+        for (int sid = PES_SID_VIDEO; sid < PES_SID_VIDEO + 2; sid++)
+        {
+            for (size_t zeros = 0; zeros < 4; zeros++) // trailing_zero_8bits
+            {
+                std::string ps;
+                std::vector<std::string> expects;
+                for (int i = 0; i < 6; i++)
+                {
+                    expects.push_back(video_frame(codecs[c], i, 200) + std::string(zeros, '\0'));
+                    ps += ps_pack() + pes_make(sid, expects.back(), pts_of(i), dts_of(i));
+                }
+
+                // the tail zeros belong to the next H.26x start code(3 bytes at most)
+                frames_t frames = ps_demux(ps, 100000);
+                REQUIRE(5 <= frames.size());
+                for (size_t i = 0; i < 5; i++)
+                {
+                    REQUIRE(codecs[c] == frames[i].codecid);
+                    REQUIRE(pts_of(i) == frames[i].pts && dts_of(i) == frames[i].dts);
+                    REQUIRE(std::string::npos != frames[i].data.find(video_frame(codecs[c], (int)i, 200)));
+                }
+                for (size_t chunk = 1; chunk < 1500; chunk = chunk * 3 + 1)
+                    REQUIRE(frames.size() == ps_demux(ps, chunk).size());
+            }
+        }
+    }
+}
+
+static void codec_detect_packet_test()
+{
+    // TS stream_type 0, the frame with lost packets is the first one
+    ts_writer ts(PSI_STREAM_RESERVED);
+    for (int i = 0; i < 4; i++)
+        ts.pes(pes_make(PES_SID_VIDEO, mpeg12_frame(PSI_STREAM_MPEG2, i, 100), pts_of(i), dts_of(i)));
+    ts.packets.erase(ts.packets.begin() + 4);
+    frames_t frames = ts_demux(ts.packets);
+    REQUIRE(4 == frames.size() && (MPEG_FLAG_PACKET_CORRUPT & frames[0].flags));
+    for (int i = 1; i < 4; i++)
+        require_frame(frames[i], PSI_STREAM_MPEG2, pts_of(i), dts_of(i), mpeg12_frame(PSI_STREAM_MPEG2, i, 100));
+
+    // access units crossing PES
+    for (int sid = PES_SID_VIDEO; sid < PES_SID_VIDEO + 2; sid++)
+    {
+        std::string es, ps;
+        for (int i = 0; i < 4; i++)
+            es += mpeg12_frame(PSI_STREAM_MPEG2, i, 10);
+        const size_t half = mpeg12_frame(PSI_STREAM_MPEG2, 0, 10).size() + mpeg12_frame(PSI_STREAM_MPEG2, 1, 10).size() + 50;
+        ps = ps_pack() + pes_make(sid, es.substr(0, half), pts_of(0), dts_of(0)) + ps_pack() + pes_make(sid, es.substr(half), pts_of(1), dts_of(1));
+        frames = ps_demux(ps, ps.size());
+        REQUIRE(3 == frames.size());
+        for (int i = 0; i < 3; i++)
+            require_frame(frames[i], PSI_STREAM_MPEG2, pts_of(0), dts_of(0), mpeg12_frame(PSI_STREAM_MPEG2, i, 10));
+    }
+
+    // error from the handler
+    size_t consume;
+    receiver_t receiver;
+    receiver.error = 1;
+    struct pes_t pes;
+    memset(&pes, 0, sizeof(pes));
+    pes.sid = PES_SID_VIDEO;
+    std::string data = mpeg12_frame(PSI_STREAM_MPEG2, 0, 10) + mpeg12_frame(PSI_STREAM_MPEG2, 1, 10);
+    REQUIRE(0 == pes_packet(&pes.pkt, &pes, data.data(), data.size(), &consume, 1, on_ts, &receiver));
+    REQUIRE(-1 == pes_packet(&pes.pkt, &pes, data.data(), data.size(), &consume, 1, on_ts, &receiver));
+    REQUIRE(1 == receiver.frames.size());
+    free(pes.pkt.data);
+
+    // H.264 with a pack start code: lost packets in the first PES
+    std::string ps = ps_pack() + pes_make(PES_SID_VIDEO, h26x_frame(PSI_STREAM_H264, 0, 100) + bytes({ 0x00, 0x00, 0x01, 0xBA }) + fill(100, 0), pts_of(0), dts_of(0));
+    const size_t chunk = ps.size();
+    for (int i = 1; i < 5; i++)
+        ps += ps_pack() + pes_make(PES_SID_VIDEO, h26x_frame(PSI_STREAM_H264, i % 4, 100), pts_of(i), dts_of(i));
+    frames = ps_demux(ps, chunk);
+    REQUIRE(2 <= frames.size());
+    require_frame(frames.back(), PSI_STREAM_H264, pts_of(3), dts_of(3), h26x_frame(PSI_STREAM_H264, 3, 100));
+
+    // MPEG-4: join from the GOV header, it's the same start code as the MPEG-1 sequence header
+    ps.clear();
+    for (int i = 0; i < 4; i++)
+    {
+        const std::string gov = video_frame(PSI_STREAM_MPEG4, 1, 100);
+        ps += ps_pack() + pes_make(PES_SID_VIDEO, i < 2 ? gov + video_frame(PSI_STREAM_MPEG4, 0, 100) : video_frame(PSI_STREAM_MPEG4, 0, 100), pts_of(i), dts_of(i));
+    }
+    frames = ps_demux(ps, ps.size());
+    REQUIRE(3 == frames.size());
+    REQUIRE(PSI_STREAM_RESERVED == frames[0].codecid && PSI_STREAM_RESERVED == frames[1].codecid && PSI_STREAM_MPEG4 == frames[2].codecid);
+}
+
+static void ps_mpeg12_join_test()
+{
+    // join from the middle of a GOP: slices look like H.264/H.265/H.266 nalu header
+    static const int codecs[] = { PSI_STREAM_MPEG1, PSI_STREAM_MPEG2 };
+    static const int slices[] = { 1, 5, 7, 0x1F, 0x25, 0x40, 0x44, 0x85, 0xA5 };
+    for (size_t c = 0; c < 2; c++)
+    {
+        for (int sid = PES_SID_VIDEO; sid < PES_SID_VIDEO + 2; sid++)
+        {
+            for (size_t k = 0; k < sizeof(slices) / sizeof(slices[0]); k++)
+            {
+                for (int quantiser = 0; quantiser < 32; quantiser++)
+                {
+                    std::string ps;
+                    std::vector<std::string> expects;
+                    for (int i = 0; i < 6; i++)
+                    {
+                        std::string data = mpeg12_picture(codecs[c], i, 3 == i ? 1 : 2, slices[k], 40);
+                        for (size_t j = 0, q = quantiser; j + 4 < data.size(); j++)
+                        {
+                            const int code = (uint8_t)data[j + 3];
+                            if (0 == data[j] && 0 == data[j + 1] && 1 == data[j + 2] && 0 < code && code < 0xB0)
+                                data[j + 4] = (char)((1 + q++ % 31) << 3 | 0x01);
+                        }
+                        expects.push_back((3 == i ? mpeg12_sequence(codecs[c]) : std::string()) + (i % 2 ? mpeg12_gop() : std::string()) + data);
+                        ps += ps_pack() + pes_make(sid, expects.back(), pts_of(i), dts_of(i));
+                    }
+
+                    frames_t frames = ps_demux(ps, 100000);
+                    REQUIRE(5 == frames.size());
+                    for (size_t i = 0; i < 5; i++)
+                        require_frame(frames[i], i < 3 ? 0 : codecs[c], pts_of(i), dts_of(i), expects[i]);
+                }
+            }
+        }
+    }
+}
+
 extern "C" void mpeg_packet_test(void)
 {
     pes_header_test();
@@ -912,6 +1058,9 @@ extern "C" void mpeg_packet_test(void)
     mpeg2_field_test();
     size_limit_test();
     codec_change_test();
+    ps_codec_detect_test();
+    ps_mpeg12_join_test();
+    codec_detect_packet_test();
 }
 
 #if defined(MPEG_PACKET_TEST_MAIN)

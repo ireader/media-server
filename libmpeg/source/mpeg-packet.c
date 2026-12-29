@@ -168,6 +168,17 @@ static int mpeg_packet_mpeg12_input(struct packet_t* pkt, struct pes_t* pes, con
     return mpeg_packet_mpeg12(pkt, pes, size, handler, param);
 }
 
+/// The codec of the pending data is just detected
+static int mpeg_packet_mpeg12_detected(struct packet_t* pkt, const struct pes_t* pes, pes_packet_handler handler, void* param)
+{
+    struct pes_t previous;
+    previous = *pes;
+    previous.pts = pkt->pts;
+    previous.dts = pkt->dts;
+    previous.flags = pkt->flags;
+    return mpeg_packet_mpeg12(pkt, &previous, pkt->size, handler, param);
+}
+
 static int mpeg_packet_h264_h265_filter(uint16_t program, uint16_t stream, struct packet_t* pkt, const uint8_t* data, size_t size, pes_packet_handler handler, void* param)
 {
     int i;
@@ -264,7 +275,7 @@ static int mpeg_packet_h26x(struct packet_t* pkt, const struct pes_t* pes, size_
     pkt->codecid = pes->codecid;
 #else
     // fix: keda h.265 stream psm codec id incorrect, e.g. psm codec id 36 -> 27 -> 27 -> 27
-    if (pkt->codecid != pes->codecid && 0 == mpeg_h26x_verify(data, end - data, &r))
+    if (pkt->codecid != pes->codecid && 0 == mpeg_h26x_verify(data, end - data, &r) && r < 5 /*H.26x/MPEG-4 only*/)
     {
         static const uint8_t sc_codecid[] = { PSI_STREAM_RESERVED, PSI_STREAM_H264, PSI_STREAM_H265, PSI_STREAM_H266, PSI_STREAM_MPEG4, };
         pkt->codecid = sc_codecid[(r < 0 || r >= sizeof(sc_codecid) / sizeof(sc_codecid[0])) ? PSI_STREAM_RESERVED : r];
@@ -290,7 +301,7 @@ static void pes_packet_codec_verify(struct pes_t* pes, struct packet_t* pkt)
     if (pes->codecid == PSI_STREAM_RESERVED && 0 == mpeg_h26x_verify(pkt->data, pkt->size, &r))
     {
         // modify codecid
-        static const uint8_t sc_codecid[] = { PSI_STREAM_RESERVED, PSI_STREAM_H264, PSI_STREAM_H265, PSI_STREAM_H266, PSI_STREAM_MPEG4, };
+        static const uint8_t sc_codecid[] = { PSI_STREAM_RESERVED, PSI_STREAM_H264, PSI_STREAM_H265, PSI_STREAM_H266, PSI_STREAM_MPEG4, PSI_STREAM_MPEG1, PSI_STREAM_MPEG2, };
         pkt->codecid = pes->codecid = sc_codecid[(r < 0 || r >= sizeof(sc_codecid) / sizeof(sc_codecid[0])) ? PSI_STREAM_RESERVED : r];
     }
 #endif
@@ -334,6 +345,12 @@ int pes_packet(struct packet_t* pkt, struct pes_t* pes, const void* data, size_t
     {
         if(0 == pes->codecid)
             pes_packet_codec_verify(pes, pkt); // verify on packet complete
+
+        if (mpeg_packet_is_mpeg12(pes->codecid))
+        {
+            r = mpeg_packet_mpeg12_detected(pkt, pes, handler, param);
+            return 0 == r ? mpeg_packet_mpeg12_input(pkt, pes, data, size, handler, param) : r;
+        }
 
         if (PSI_STREAM_H264 != pes->codecid && PSI_STREAM_H265 != pes->codecid && PSI_STREAM_H266 != pes->codecid)
         {
@@ -382,6 +399,8 @@ int pes_packet(struct packet_t* pkt, struct pes_t* pes, const void* data, size_t
             pes_packet_codec_verify(pes, pkt); // verify on packet complete
             if (PSI_STREAM_H264 == pes->codecid || PSI_STREAM_H265 == pes->codecid || PSI_STREAM_H266 == pes->codecid)
                 return mpeg_packet_h26x(pkt, pes, pkt->size, consume, handler, param); // nothing has been scanned yet
+            if (mpeg_packet_is_mpeg12(pes->codecid))
+                return mpeg_packet_mpeg12_detected(pkt, pes, handler, param);
 
             r = handler(param, pes->pn, pes->pid, pkt->codecid, pkt->flags, pkt->pts, pkt->dts, pes->pkt.data, pes->len);
             pkt->size = 0; // new packet start
