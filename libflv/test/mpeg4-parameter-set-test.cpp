@@ -110,18 +110,18 @@ struct h265_t
 	int layer, vps, sublayers, nested;
 	uint32_t sublayer_flags; // profile + level present flag of every sub layer
 	uint8_t profile, level;
-	uint32_t sps, chroma, plane, window, luma8, chroma8;
+	uint32_t sps, chroma, plane, width, window, luma8, chroma8;
 };
 
 h265_t h265()
 {
-	const h265_t v = { 0, 1, 0, 1, 0, 1, 0x5d, 0, 1, 0, 1, 0, 0 };
+	const h265_t v = { 0, 1, 0, 1, 0, 1, 0x5d, 0, 1, 0, 1920, 1, 0, 0 };
 	return v;
 }
 
 void h265_ptl(bits_t& bits, const h265_t& v)
 {
-	bits.u(2, 3).u(1, v.profile & 1).u(5, v.profile).u(32, 0x41020304u).u(48, 0x9A0708090A0BULL).u(8, v.level);
+	bits.u(2, 3).u(1, v.profile & 1).u(5, v.profile).u(32, 0x41020304u).u(48, 0x9A0708090A0CULL).u(8, v.level);
 	if (v.sublayers > 0)
 		bits.u(16, v.sublayer_flags);
 	for (int i = 0; i < v.sublayers; i++)
@@ -147,7 +147,7 @@ nalu_t h265_sps(const h265_t& v)
 	bits.ue(v.sps).ue(v.chroma);
 	if (3 == v.chroma)
 		bits.u(1, v.plane);
-	bits.ue(1920).ue(1088).u(1, v.window);
+	bits.ue(v.width).ue(1088).u(1, v.window);
 	if (v.window)
 		bits.ue(0).ue(2).ue(300).ue(4);
 	return finish(bits.ue(v.luma8).ue(v.chroma8), 2, 0);
@@ -286,7 +286,7 @@ void h264_test()
 bool h265_same(const mpeg4_hevc_t& v, const h265_t& h)
 {
 	return 3 == v.general_profile_space && (h.profile & 1) == v.general_tier_flag && h.profile == v.general_profile_idc && 0x41020304u == v.general_profile_compatibility_flags
-		&& 0x9A0708090A0BULL == v.general_constraint_indicator_flags && h.level == v.general_level_idc;
+		&& 0x9A0708090A0CULL == v.general_constraint_indicator_flags && h.level == v.general_level_idc;
 }
 
 bool h265_sps_same(const mpeg4_hevc_t& v, const h265_t& h)
@@ -335,6 +335,12 @@ void h265_test()
 		stored.sps = h.sps = 15;
 		truncated_test<mpeg4_hevc_t>(h265_sps(h), h265_sps(stored));
 	}
+
+	// conformance_window_flag at different bits of a byte
+	h = h265();
+	h.profile = 2;
+	for (h.width = 480; h.width <= 7680; h.width *= 2)
+		truncated_test<mpeg4_hevc_t>(h265_sps(h), h265_sps(h265()));
 
 	// limits
 	memset(&v, 0, sizeof(v));
@@ -410,6 +416,8 @@ void h266_test()
 	truncated_test<mpeg4_vvc_t>(h266_sps(1, 2, 3), h266_sps(1, 2, 1));
 	truncated_test<mpeg4_vvc_t>(h266_pps(63, 15, 16, 16), h266_pps(63, 15, 8, 8));
 	truncated_test<mpeg4_vvc_t>(h266_pps(0, 0, 65535, 65535), h266_pps(0, 0, 640, 480));
+	REQUIRE(4 == h266_pps(0, 0, 0, 0).need); // the shortest
+	truncated_test<mpeg4_vvc_t>(h266_pps(0, 0, 0, 0), h266_pps(0, 0, 640, 480));
 
 	memset(&v, 0, sizeof(v));
 	REQUIRE(update(v, h266_vps(2).data, 1));

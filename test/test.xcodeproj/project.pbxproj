@@ -54,6 +54,7 @@
 		46AD757126B40048008FADF5 /* sdp-test.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 46AD757026B40048008FADF5 /* sdp-test.cpp */; };
 		46BC16E626995E0B0008446D /* flv-parser-test.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 46BC16E526995E0B0008446D /* flv-parser-test.cpp */; };
 		46BC16E826995E160008446D /* h265-flv-test.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 46BC16E726995E160008446D /* h265-flv-test.cpp */; };
+		46A3984026F0000100A39801 /* mpeg4-parameter-set-test.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 46A3984026F0000100A39800 /* mpeg4-parameter-set-test.cpp */; };
 		46BC16EA26995E1E0008446D /* http-flv-live.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 46BC16E926995E1D0008446D /* http-flv-live.cpp */; };
 		46BC16EC26995E750008446D /* flv-2-mpeg-ps-test.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 46BC16EB26995E750008446D /* flv-2-mpeg-ps-test.cpp */; };
 		46BC16EE26995E9A0008446D /* sdp-receiver-test.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 46BC16ED26995E9A0008446D /* sdp-receiver-test.cpp */; };
@@ -198,6 +199,7 @@
 		46AD757026B40048008FADF5 /* sdp-test.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = "sdp-test.cpp"; path = "../librtsp/test/sdp-test.cpp"; sourceTree = "<group>"; };
 		46BC16E526995E0B0008446D /* flv-parser-test.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = "flv-parser-test.cpp"; path = "../libflv/test/flv-parser-test.cpp"; sourceTree = "<group>"; };
 		46BC16E726995E160008446D /* h265-flv-test.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = "h265-flv-test.cpp"; path = "../libflv/test/h265-flv-test.cpp"; sourceTree = "<group>"; };
+		46A3984026F0000100A39800 /* mpeg4-parameter-set-test.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = "mpeg4-parameter-set-test.cpp"; path = "../libflv/test/mpeg4-parameter-set-test.cpp"; sourceTree = "<group>"; };
 		46BC16E926995E1D0008446D /* http-flv-live.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = "http-flv-live.cpp"; path = "../libflv/test/http-flv-live.cpp"; sourceTree = "<group>"; };
 		46BC16EB26995E750008446D /* flv-2-mpeg-ps-test.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = "flv-2-mpeg-ps-test.cpp"; path = "../libmpeg/test/flv-2-mpeg-ps-test.cpp"; sourceTree = "<group>"; };
 		46BC16ED26995E9A0008446D /* sdp-receiver-test.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = "sdp-receiver-test.cpp"; path = "../librtsp/test/sdp-receiver-test.cpp"; sourceTree = "<group>"; };
@@ -542,6 +544,7 @@
 				46BC16E926995E1D0008446D /* http-flv-live.cpp */,
 				46C5B4FC2183EF8900419E57 /* h264-flv-test.cpp */,
 				46BC16E726995E160008446D /* h265-flv-test.cpp */,
+				46A3984026F0000100A39800 /* mpeg4-parameter-set-test.cpp */,
 				46C5B4FE2183EF8900419E57 /* flv2ts-test.cpp */,
 				46C5B4FB2183EF8900419E57 /* ts2flv-test.cpp */,
 			);
@@ -727,6 +730,7 @@
 				46C5B4E22183EF6300419E57 /* mpeg-ts-dec-test.cpp in Sources */,
 				4680238025997C4200AD5A52 /* rtsp-demuxer.c in Sources */,
 				46BC16E826995E160008446D /* h265-flv-test.cpp in Sources */,
+				46A3984026F0000100A39801 /* mpeg4-parameter-set-test.cpp in Sources */,
 				46C5B4D02183EF5700419E57 /* rtmp-play-test.cpp in Sources */,
 				468023A5259982AD00AD5A52 /* mkv-file-buffer.c in Sources */,
 				46C5B4D92183EF5700419E57 /* rtmp-server-publish-aio-test.cpp in Sources */,
