@@ -169,8 +169,15 @@ static void hevc_vps_apply(struct mpeg4_hevc_t* hevc, const struct hevc_vps_info
 	hevc_profile_tier_level_apply(hevc, &info->ptl);
 }
 
+/// MultiLayerExtSpsFlag: nuh_layer_id > 0 and sps_ext_or_max_sub_layers_minus1 == 7
+static int hevc_sps_is_multilayer_ext(const uint8_t* nalu)
+{
+	return ((nalu[0] & 0x01) || (nalu[1] >> 3)) && 7 == ((nalu[2] >> 1) & 0x07);
+}
+
+/// @param[out] layer nuh_layer_id of the enhancement layer SPS, 0-other SPS or unknown id
 /// @return 0xFF-unknown id
-static uint8_t hevc_sps_id(const uint8_t* rbsp, size_t bytes, struct hevc_sps_info_t* info, uint8_t* vps)
+static uint8_t hevc_sps_id(const uint8_t* rbsp, size_t bytes, struct hevc_sps_info_t* info, uint8_t* vps, uint8_t* layer)
 {
 	int ptl_bytes;
 	size_t n;
@@ -185,18 +192,26 @@ static uint8_t hevc_sps_id(const uint8_t* rbsp, size_t bytes, struct hevc_sps_in
 	uint32_t value;
 
 	*vps = 0xFF;
+	*layer = 0;
 	info->valid = 0;
 	sodb = hevc_rbsp_decode(rbsp, bytes, ptr);
-	if (sodb < 12+3)
+	if (sodb < 3)
 		return 0xFF;
+
+	// The enhancement layer SPS has no profile_tier_level, sps_seq_parameter_set_id is the next field.
+	// It isn't the same SPS as the base layer, and hvcC describes the base layer only.
+	// 增强层 SPS 不含 profile_tier_level，后面紧接 sps_seq_parameter_set_id；它不能替换基本层的 SPS，而 hvcC 的各字段只描述基本层。
+	if (hevc_sps_is_multilayer_ext(ptr))
+	{
+		n = 2 * 8 + 4 + 3; // 2-nalu type
+		if (mpeg4_h264_read_ue(ptr, sodb, &n, &sps) < 0 || sps >= 16)
+			return 0xFF;
+		*vps = ptr[2] >> 4;
+		*layer = ((ptr[0] & 0x01) << 5) | (ptr[1] >> 3);
+		return (uint8_t)sps;
+	}
 
 	sps_max_sub_layers_minus1 = (ptr[2] >> 1) & 0x07;  // 2-nalu type
-	// The enhancement layer SPS (nuh_layer_id > 0, sps_ext_or_max_sub_layers_minus1 == 7) has no profile_tier_level,
-	// it isn't the same SPS as the base layer, and hvcC describes the base layer only.
-	// 这种增强层 SPS 不含 profile_tier_level，也不能替换基本层的 SPS，而 hvcC 的各字段只描述基本层。
-	if (((ptr[0] & 0x01) || (ptr[1] >> 3)) && 7 == sps_max_sub_layers_minus1)
-		return 0xFF;
-
 	ptl_bytes = hevc_profile_tier_level(ptr + 3, sodb - 3, sps_max_sub_layers_minus1, info);
 	if (ptl_bytes <= 0)
 		return 0xFF;
@@ -348,19 +363,20 @@ static int h265_sps_copy(struct mpeg4_hevc_t* hevc, const uint8_t* nalu, size_t 
 	int i;
 	uint8_t spsid;
 	uint8_t vpsid, vpsid2;
+	uint8_t layer, layer2;
 	struct hevc_sps_info_t info;
 	struct hevc_sps_info_t info2;
 
-	if (bytes < 13 + 2)
+	if (bytes < 3 || (bytes < 13 + 2 && !hevc_sps_is_multilayer_ext(nalu)))
 		return -1; // invalid length
 
-	spsid = hevc_sps_id(nalu, bytes, &info, &vpsid);
+	spsid = hevc_sps_id(nalu, bytes, &info, &vpsid, &layer);
 	if (info.valid)
 		hevc_sps_apply(hevc, &info);
 
 	for (i = 0; i < hevc->numOfArrays; i++)
 	{
-		if (H265_NAL_SPS == hevc->nalu[i].type && spsid == hevc_sps_id(hevc->nalu[i].data, hevc->nalu[i].bytes, &info2, &vpsid2) && vpsid == vpsid2)
+		if (H265_NAL_SPS == hevc->nalu[i].type && spsid == hevc_sps_id(hevc->nalu[i].data, hevc->nalu[i].bytes, &info2, &vpsid2, &layer2) && vpsid == vpsid2 && layer == layer2)
 			return mpeg4_hevc_update2(hevc, i, nalu, bytes);
 	}
 

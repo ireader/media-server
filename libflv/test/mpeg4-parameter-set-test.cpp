@@ -154,8 +154,10 @@ nalu_t h265_vps(const h265_t& v)
 nalu_t h265_sps(const h265_t& v)
 {
 	bits_t bits;
-	bits.u(7, 33).u(6, v.layer).u(3, 1).u(4, v.vps).u(3, v.sublayers).u(1, v.nested);
-	h265_ptl(bits, v);
+	const bool ext = v.layer > 0 && 7 == v.sublayers; // sps_ext_or_max_sub_layers_minus1
+	bits.u(7, 33).u(6, v.layer).u(3, 1).u(4, v.vps).u(3, v.sublayers);
+	if (!ext)
+		h265_ptl(bits.u(1, v.nested), v);
 	const size_t id = bits.ue(v.sps).data.size();
 	bits.ue(v.chroma);
 	if (3 == v.chroma)
@@ -163,7 +165,7 @@ nalu_t h265_sps(const h265_t& v)
 	bits.ue(v.width).ue(1088).u(1, v.window);
 	if (v.window)
 		bits.ue(0).ue(2).ue(300).ue(4);
-	return finish(bits.ue(v.luma8).ue(v.chroma8), 15, 0, 0, id);
+	return finish(bits.ue(v.luma8).ue(v.chroma8), ext ? 3 : 15, 0, 0, id);
 }
 
 nalu_t h265_pps(uint32_t id, uint32_t sps, uint8_t tail = 0)
@@ -308,6 +310,21 @@ void short_test(int type, const nalu_t& nalu)
 	}
 }
 
+// VPS, SPS and PPS with the same content are different items
+template <class T>
+void type_test(size_t offset, const uint8_t* header, std::vector<uint8_t> data)
+{
+	static T v;
+	for (int i = 0; i < 9; i++)
+	{
+		memset(&v, 0, sizeof(v));
+		data[offset] = header[i / 3];
+		REQUIRE(update(v, data, 1));
+		data[offset] = header[i % 3];
+		REQUIRE(update(v, data, i / 3 == i % 3 ? 0 : 1) && (i / 3 == i % 3 ? 1 : 2) == count(v));
+	}
+}
+
 // @param[in] n number of ue(v)
 // @param[in] ids number of ue(v) until the id
 #define REQUIRE_INVALID_UE(v, n, ids, nalu) \
@@ -362,6 +379,11 @@ void h264_test()
 	REQUIRE(update(v, h264_sps(0, 0x42, 0x1e).data, 1) && 1 == v.nb_sps && 0x42 == v.profile && 0x10 == v.compatibility && 0x1e == v.level);
 	REQUIRE(update(v, h264_sps(0, 0x64, 0x28).data, 1) && 1 == v.nb_sps && 0x64 == v.profile && 0x28 == v.level);
 	REQUIRE(update(v, h264_sps(0, 0x64, 0x28).data, 0));
+	for (size_t i = 1; i < 5; i++) // too short
+	{
+		const std::vector<uint8_t> other(h264_sps(0, 0x42, 0x1e).data);
+		REQUIRE(update(v, std::vector<uint8_t>(other.begin(), other.begin() + i), -1));
+	}
 	v.profile = 1;
 	REQUIRE(0 == update(&v, &h264_sps(0, 0x64, 0x28).data[0], h264_sps(0).data.size()) && 0x64 == v.profile); // the only SPS
 	REQUIRE(update(v, h264_sps(31, 0x4d).data, 1) && 2 == v.nb_sps && 0x4d == v.profile);
@@ -508,26 +530,91 @@ void h265_test()
 	v.general_profile_idc = 0;
 	REQUIRE(0 == update(&v, &vps[0], vps.size()) && 5 == v.numOfArrays && h265_same(v, h));
 
-	// enhancement layer: sps_ext_or_max_sub_layers_minus1 is 7, without profile_tier_level
-	const int layers[] = { 0, 1, 31, 32, 63 };
-	for (size_t i = 0; i < sizeof(layers) / sizeof(layers[0]); i++)
-	{
-		for (h.sublayers = 0; h.sublayers < 8; h.sublayers++)
-		{
-			h.layer = layers[i];
-			memset(&v, 0, sizeof(v));
-			REQUIRE(update(v, h265_sps(h265()).data, 1));
-			const std::vector<uint8_t> data(h265_sps(h).data);
-			if (h.layer > 0 && 7 == h.sublayers)
-				REQUIRE(damaged(v, data, 2) && update(v, h265_sps(h265()).data, 0));
-			else
-				REQUIRE(update(v, data, 1) && h265_sps_same(v, h));
-		}
-	}
-	const uint8_t layer1[] = { 0x42, 0x09, 0x0e, 0x82, 0x10, 0x49, 0x24, 0x92, 0x49, 0x24, 0x92, 0x49, 0x24, 0x92, 0x49, 0x24, 0x92, 0x49, 0x20 };
+	// temporal layers of all VPS
+	h = h265();
+	h.nested = 0;
+	h.sublayers = 2;
+	memset(&v, 0, sizeof(v));
+	REQUIRE(update(v, h265_vps(h).data, 1) && 3 == v.numTemporalLayers && 0 == v.temporalIdNested);
+	REQUIRE(update(v, h265_vps(h265()).data, 1) && 3 == v.numTemporalLayers && 1 == v.temporalIdNested);
+	h.sublayers = 3;
+	REQUIRE(update(v, h265_vps(h).data, 1) && 4 == v.numTemporalLayers && 1 == v.temporalIdNested);
+
+	// Enhancement layer SPS: sps_ext_or_max_sub_layers_minus1 is 7, without profile_tier_level.
+	// It is stored, but hvcC describes the base layer only.
+	const int layers[] = { 1, 2, 31, 32, 63 };
+	h = h265();
+	h.sublayers = 7;
 	memset(&v, 0, sizeof(v));
 	REQUIRE(update(v, h265_sps(h265()).data, 1));
-	REQUIRE(damaged(v, std::vector<uint8_t>(layer1, layer1 + sizeof(layer1)), 2));
+	for (int k = 0; k < 2; k++) // the same id as the base layer, another id
+	{
+		for (int i = 0; i < 5; i++)
+		{
+			h.layer = layers[i];
+			h.sps = k * (i + 1);
+			REQUIRE(damaged(v, h265_sps(h).data, 2 + k * 5 + i));
+		}
+	}
+
+	// all of them are repeated by the next key frame
+	REQUIRE(update(v, h265_sps(h265()).data, 0));
+	for (int i = 0; i < 10; i++)
+	{
+		h.layer = layers[i % 5];
+		h.sps = i / 5 * (i % 5 + 1);
+		REQUIRE(update(v, h265_sps(h).data, 0));
+	}
+	h.width = 640;
+	REQUIRE(damaged(v, h265_sps(h).data, 11)); // new content
+	REQUIRE(update(v, h265_sps(h265()).data, 0) && h265_sps_same(v, h265()));
+
+	for (h.sps = 0; h.sps < 16; h.sps++)
+	{
+		h265_t stored(h);
+		stored.width = 1920;
+		truncated_test<mpeg4_hevc_t>(h265_sps(h), h265_sps(stored));
+	}
+	memset(&v, 0, sizeof(v));
+	h.sps = 0;
+	REQUIRE(update(v, h265_sps(h265()).data, 1) && damaged(v, h265_sps(h).data, 2));
+	h.sps = 16;
+	REQUIRE(damaged(v, h265_sps(h).data, 3)); // unknown id
+	h.sps = 17;
+	h.layer = 1;
+	REQUIRE(damaged(v, h265_sps(h).data, 3));
+	h.layer = 0;
+	h.sublayers = 0;
+	REQUIRE(damaged(v, h265_sps(h).data, 3));
+
+	// other SPS
+	for (int i = 0; i < 6; i++)
+	{
+		h = h265();
+		h.layer = i > 0 ? layers[i - 1] : 0;
+		h.profile = 2;
+		for (h.sublayers = 0; h.sublayers < (h.layer > 0 ? 7 : 8); h.sublayers++)
+		{
+			std::vector<uint8_t> data(h265_sps(h).data);
+			for (int k = 0; k < 2; k++)
+			{
+				memset(&v, 0, sizeof(v));
+				REQUIRE(update(v, h265_sps(h265()).data, 1) && update(v, data, 1) && 1 == count(v) && h265_sps_same(v, h));
+				data[1] |= 0x07; // nuh_temporal_id_plus1
+			}
+		}
+	}
+
+	const uint8_t layer1[] = { 0x42, 0x09, 0x0e, 0x82, 0x10, 0x49, 0x24, 0x92, 0x49, 0x24, 0x92, 0x49, 0x24, 0x92, 0x49, 0x24, 0x92, 0x49, 0x20 };
+	h = h265();
+	h.vps = 0;
+	h.sps = 1;
+	memset(&v, 0, sizeof(v));
+	REQUIRE(update(v, h265_sps(h).data, 1));
+	REQUIRE(damaged(v, std::vector<uint8_t>(layer1, layer1 + sizeof(layer1)), 2)); // layer 1, SPS 1
+	h.layer = 1;
+	h.sublayers = 7;
+	REQUIRE(damaged(v, h265_sps(h).data, 2) && 0 == memcmp(v.nalu[1].data, &h265_sps(h).data[0], v.nalu[1].bytes));
 
 	// the free space for new parameter sets doesn't matter
 	std::vector<uint8_t> sps0(h265_sps(h265()).data), sps1;
@@ -550,6 +637,9 @@ void h265_test()
 	short_test<mpeg4_hevc_t>(32, h265_vps(h));
 	short_test<mpeg4_hevc_t>(33, h265_sps(h));
 	short_test<mpeg4_hevc_t>(34, h265_pps(1, 1));
+
+	const uint8_t types[] = { 32 << 1, 33 << 1, 34 << 1 };
+	type_test<mpeg4_hevc_t>(0, types, h265_sps(h).data);
 
 	// only 4 bits of VPS are the id
 	std::vector<uint8_t> vps1(h265_vps(h).data);
@@ -586,6 +676,7 @@ void h266_test()
 	REQUIRE(update(v, h266_pps(1, 1, 1920, 1080).data, 1) && 1920 == v.max_picture_width && 1080 == v.max_picture_height);
 	REQUIRE(update(v, h266_pps(1, 1, 640, 480).data, 1) && 640 == v.max_picture_width && 480 == v.max_picture_height && 6 == v.numOfArrays);
 	REQUIRE(update(v, h266_pps(1, 1, 640, 480).data, 0));
+	REQUIRE(damaged(v, h266_pps(1, 1, 65536, 480).data, 6));
 	REQUIRE(damaged(v, h266_pps(1, 1, 65536 + 320, 480).data, 6));
 	REQUIRE(damaged(v, h266_pps(1, 1, 640, 65536 + 240).data, 6));
 	REQUIRE(damaged(v, h266_pps(1, 1, 320, 65536).data, 6));
@@ -605,6 +696,8 @@ void h266_test()
 	short_test<mpeg4_vvc_t>(14, h266_vps(1));
 	short_test<mpeg4_vvc_t>(15, h266_sps(1, 2, 1));
 	short_test<mpeg4_vvc_t>(16, h266_pps(1, 1, 640, 480));
+	const uint8_t types[] = { 14 << 3 | 1, 15 << 3 | 1, 16 << 3 | 1 };
+	type_test<mpeg4_vvc_t>(1, types, h266_sps(1, 2, 1).data);
 }
 
 std::vector<uint8_t> annexb(const std::vector<std::vector<uint8_t> >& nalus)
