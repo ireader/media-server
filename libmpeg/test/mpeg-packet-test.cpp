@@ -1253,6 +1253,18 @@ static void codec_change_parameter_sets_test()
         free(pes.pkt.data);
     }
 
+    // MPEG-1/2 headers only
+    for (size_t c = 0; c < 2; c++)
+    {
+        const int codec = 0 == c ? PSI_STREAM_MPEG1 : PSI_STREAM_MPEG2;
+        const std::string ps = ps_pack() + ps_psm(codec, PES_SID_VIDEO, 1) + pes_make(PES_SID_VIDEO, mpeg12_sequence(codec) + mpeg12_gop(), pts_of(0), dts_of(0))
+            + ps_pack() + ps_psm(PSI_STREAM_MPEG4, PES_SID_VIDEO, 2) + pes_make(PES_SID_VIDEO, video_frame(PSI_STREAM_MPEG4, 0, 10), pts_of(1), dts_of(1))
+            + pes_make(PES_SID_VIDEO, video_frame(PSI_STREAM_MPEG4, 1, 10), pts_of(2), dts_of(2));
+        frames_t frames = ps_demux(ps, 1400);
+        REQUIRE(1 == frames.size());
+        require_frame(frames[0], PSI_STREAM_MPEG4, pts_of(1), dts_of(1), video_frame(PSI_STREAM_MPEG4, 0, 10));
+    }
+
 #if defined(MPEG_KEDA_H265_FROM_H264)
     // the same option as libmpeg.a. PSM: H.265 -> H.264, but H.265 data, or H.264 data
     for (int k = 0; k < 2; k++)
@@ -1378,6 +1390,18 @@ static void pes_header_boundary_test()
         mpeg_bits_init(&reader, s.data(), s.size());
         REQUIRE(MPEG_ERROR_OK == pes_read_header(&pes, &reader) && 2 == pes.PTS_DTS_flags);
         REQUIRE(pts_of(1) == pes.pts && pts_of(1) == pes.dts && s.size() - 5 == mpeg_bits_tell(&reader));
+    }
+
+    // DTS only(forbidden), don't change PTS. Without the DTS field: don't change DTS
+    for (int length = 0; length <= 5; length += 5)
+    {
+        struct pes_t pes;
+        struct mpeg_bits_t reader;
+        memset(&pes, 0, sizeof(pes));
+        pes.pts = pts_of(3);
+        const std::string s = bytes({ 0x00, 0x00, 0x80, 0x40, length }) + (length ? timestamp(1, dts_of(1)) : std::string());
+        mpeg_bits_init(&reader, s.data(), s.size());
+        REQUIRE(MPEG_ERROR_OK == pes_read_header(&pes, &reader) && pts_of(3) == pes.pts && (length ? dts_of(1) : 0) == pes.dts);
     }
 
     // 33 bits
@@ -1606,6 +1630,16 @@ static void codec_detect_packet_test()
 
 static void ps_mpeg12_join_test()
 {
+    // any bytes before the first sequence header, e.g. 4 bytes start code
+    for (size_t n = 0; n < 6; n++)
+    {
+        const std::string ps = ps_pack() + ps_psm(PSI_STREAM_MPEG2, PES_SID_VIDEO, 1) + pes_make(PES_SID_VIDEO, std::string(n, '\0') + mpeg12_frame(PSI_STREAM_MPEG2, 0, 10), pts_of(0), dts_of(0))
+            + pes_make(PES_SID_VIDEO, mpeg12_frame(PSI_STREAM_MPEG2, 1, 10), pts_of(1), dts_of(1));
+        frames_t frames = ps_demux(ps, 1400);
+        REQUIRE(1 == frames.size());
+        require_frame(frames[0], PSI_STREAM_MPEG2, pts_of(0), dts_of(0), mpeg12_frame(PSI_STREAM_MPEG2, 0, 10));
+    }
+
     // join from the middle of a GOP: slices look like H.264/H.265/H.266 nalu header
     static const int codecs[] = { PSI_STREAM_MPEG1, PSI_STREAM_MPEG2 };
     static const int slices[] = { 1, 5, 7, 0x1F, 0x25, 0x40, 0x44, 0x85, 0xA5 };
