@@ -165,6 +165,7 @@ static int mpeg_packet_h264_h265_filter(uint16_t program, uint16_t stream, struc
         break;
     }
 
+    pkt->flags = (pkt->flags & (~MPEG_FLAG_IDR_FRAME)) | (1 == pkt->vcl ? MPEG_FLAG_IDR_FRAME : 0); // update key frame flags
     // TODO: check size > 0 ???
     return handler(param, program, stream, pkt->codecid, pkt->flags, pkt->pts, pkt->dts, data + off + i, size - off - i);
 }
@@ -176,7 +177,6 @@ static int mpeg_packet_flush(struct packet_t* pkt, const struct pes_t* pes, pes_
     r = 0;
     if (PSI_STREAM_H264 == pkt->codecid || PSI_STREAM_H265 == pkt->codecid || PSI_STREAM_H266 == pkt->codecid)
     {
-        pkt->flags |= 1 == pkt->vcl ? MPEG_FLAG_IDR_FRAME : 0;
         if (pkt->vcl > 0)
             r = mpeg_packet_h264_h265_filter(pes->pn, pes->pid, pkt, pkt->data, pkt->size, handler, param);
     }
@@ -246,7 +246,7 @@ static int mpeg_packet_h26x(struct packet_t* pkt, const struct pes_t* pes, size_
             // r == 0: previous packet lost, new start code find
             // r < 0: it begins before the input data, find the next one from the beginning of the input data
             r = (p + n - pkt->data) - (pkt->size - *consume);
-            *consume = r < 0 ? 0 : (r > *consume ? *consume : r);
+            *consume = r < 0 ? 0 : r;
             pkt->flags |= MPEG_FLAG_PACKET_CORRUPT;
             pkt->size = 0; // clear
             pkt->vcl = 0;
@@ -255,7 +255,6 @@ static int mpeg_packet_h26x(struct packet_t* pkt, const struct pes_t* pes, size_
         }
 
         p += n;
-        pkt->flags = (pkt->flags & (~MPEG_FLAG_IDR_FRAME)) | (1 == pkt->vcl ? MPEG_FLAG_IDR_FRAME : 0); // update key frame flags
         r = mpeg_packet_h264_h265_filter(pes->pn, pes->pid, pkt, data, p - data, handler, param);
         if (0 != r)
             return r;

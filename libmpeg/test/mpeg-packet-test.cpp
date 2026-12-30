@@ -1154,6 +1154,27 @@ static void codec_change_test()
         }
     }
 
+    // the last frame isn't a key frame, but has the data_alignment_indicator
+    for (size_t c = 0; c < 3; c++)
+    {
+        ps = ps_pack() + ps_psm(s_video[c], PES_SID_VIDEO, 1);
+        for (int i = 0; i < 4; i++)
+        {
+            if (2 == i)
+                ps += ps_pack() + ps_psm(PSI_STREAM_MPEG2, PES_SID_VIDEO, 2);
+            std::string pes = pes_make(PES_SID_VIDEO, video_frame(i < 2 ? s_video[c] : PSI_STREAM_MPEG2, i % 2, 100), pts_of(i), dts_of(i));
+            pes[6] |= 0x04;
+            ps += pes;
+        }
+        frames = ps_demux(ps, 1400);
+        REQUIRE(3 == frames.size());
+        for (int i = 0; i < 3; i++)
+        {
+            require_frame(frames[i], i < 2 ? s_video[c] : PSI_STREAM_MPEG2, pts_of(i), dts_of(i), video_frame(i < 2 ? s_video[c] : PSI_STREAM_MPEG2, i % 2, 100));
+            REQUIRE((1 == i ? 0 : MPEG_FLAG_IDR_FRAME) == (MPEG_FLAG_IDR_FRAME & frames[i].flags));
+        }
+    }
+
     // the last frame of any size
     for (size_t n = 0; n < 3; n++)
     {
