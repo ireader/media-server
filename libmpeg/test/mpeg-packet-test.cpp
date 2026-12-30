@@ -1108,7 +1108,8 @@ static void mpeg2_field_test()
 static void codec_change_test()
 {
     // PSM: the last frame of the previous codec is output
-    const int codecs[] = { PSI_STREAM_MPEG2, PSI_STREAM_H266, PSI_STREAM_MPEG1, PSI_STREAM_MPEG2, PSI_STREAM_H264, PSI_STREAM_MPEG2, PSI_STREAM_H265, PSI_STREAM_MPEG1, PSI_STREAM_MPEG4, PSI_STREAM_MPEG2 };
+    const int codecs[] = { PSI_STREAM_MPEG2, PSI_STREAM_H266, PSI_STREAM_MPEG1, PSI_STREAM_MPEG2, PSI_STREAM_H264, PSI_STREAM_MPEG2, PSI_STREAM_H265, PSI_STREAM_MPEG1, PSI_STREAM_MPEG4, PSI_STREAM_MPEG2,
+        PSI_STREAM_MPEG4, PSI_STREAM_H264, PSI_STREAM_MPEG4, PSI_STREAM_H265, PSI_STREAM_MPEG4, PSI_STREAM_H266, PSI_STREAM_MPEG4, PSI_STREAM_MPEG2 };
     const int count = sizeof(codecs) / sizeof(codecs[0]);
     std::string ps;
     for (int i = 0; i < count; i++)
@@ -1127,7 +1128,8 @@ static void codec_change_test()
     }
 
     // the last frame is a key frame, and an error from the handler
-    const int changes[][2] = { { PSI_STREAM_MPEG2, PSI_STREAM_MPEG1 }, { PSI_STREAM_MPEG2, PSI_STREAM_H264 }, { PSI_STREAM_H264, PSI_STREAM_MPEG2 }, { PSI_STREAM_H265, PSI_STREAM_MPEG2 }, { PSI_STREAM_H266, PSI_STREAM_MPEG2 }, { PSI_STREAM_MPEG4, PSI_STREAM_MPEG1 } };
+    const int changes[][2] = { { PSI_STREAM_MPEG2, PSI_STREAM_MPEG1 }, { PSI_STREAM_MPEG2, PSI_STREAM_H264 }, { PSI_STREAM_H264, PSI_STREAM_MPEG2 }, { PSI_STREAM_H265, PSI_STREAM_MPEG2 }, { PSI_STREAM_H266, PSI_STREAM_MPEG2 }, { PSI_STREAM_MPEG4, PSI_STREAM_MPEG1 },
+        { PSI_STREAM_MPEG4, PSI_STREAM_H264 }, { PSI_STREAM_MPEG4, PSI_STREAM_H265 }, { PSI_STREAM_MPEG4, PSI_STREAM_H266 }, { PSI_STREAM_H264, PSI_STREAM_MPEG4 }, { PSI_STREAM_H265, PSI_STREAM_MPEG4 }, { PSI_STREAM_H266, PSI_STREAM_MPEG4 } };
     for (size_t i = 0; i < sizeof(changes) / sizeof(changes[0]); i++)
     {
         for (size_t error = 0; error < 2; error++)
@@ -1173,6 +1175,18 @@ static void codec_change_test()
             require_frame(frames[i], i < 2 ? s_video[c] : PSI_STREAM_MPEG2, pts_of(i), dts_of(i), video_frame(i < 2 ? s_video[c] : PSI_STREAM_MPEG2, i % 2, 100));
             REQUIRE((1 == i ? 0 : MPEG_FLAG_IDR_FRAME) == (MPEG_FLAG_IDR_FRAME & frames[i].flags));
         }
+    }
+
+    // unknown codec before the first PSM
+    for (size_t c = 0; c < 3; c++)
+    {
+        ps = ps_pack();
+        for (int i = 0; i < 4; i++)
+            ps += (1 == i ? ps_psm(s_video[c], PES_SID_VIDEO, 1) : std::string()) + pes_make(PES_SID_VIDEO, video_frame(s_video[c], i, 100), pts_of(i), dts_of(i));
+        frames = ps_demux(ps, 1400);
+        REQUIRE(3 == frames.size());
+        for (int i = 0; i < 3; i++)
+            require_frame(frames[i], s_video[c], pts_of(i), dts_of(i), video_frame(s_video[c], i, 100));
     }
 
     // the last frame of any size

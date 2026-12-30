@@ -20,6 +20,11 @@ static int mpeg_packet_is_mpeg12(int codecid)
     return PSI_STREAM_MPEG1 == codecid || PSI_STREAM_MPEG2 == codecid;
 }
 
+static int mpeg_packet_is_h26x(int codecid)
+{
+    return PSI_STREAM_H264 == codecid || PSI_STREAM_H265 == codecid || PSI_STREAM_H266 == codecid;
+}
+
 static int mpeg_packet_append(struct packet_t* pkt, const void* data, size_t size)
 {
     void* ptr;
@@ -175,7 +180,7 @@ static int mpeg_packet_flush(struct packet_t* pkt, const struct pes_t* pes, pes_
 {
     int r;
     r = 0;
-    if (PSI_STREAM_H264 == pkt->codecid || PSI_STREAM_H265 == pkt->codecid || PSI_STREAM_H266 == pkt->codecid)
+    if (mpeg_packet_is_h26x(pkt->codecid))
     {
         if (pkt->vcl > 0)
             r = mpeg_packet_h264_h265_filter(pes->pn, pes->pid, pkt, pkt->data, pkt->size, handler, param);
@@ -352,7 +357,11 @@ int pes_packet(struct packet_t* pkt, struct pes_t* pes, const void* data, size_t
     *consume = size; // all saved
     if (mpeg_packet_is_mpeg12(pes->codecid))
         return mpeg_packet_mpeg12_input(pkt, pes, data, size, handler, param);
-    if (mpeg_packet_is_mpeg12(pkt->codecid))
+
+    // the pending data of an unknown codec belongs to the new codec
+    // H.26x -> H.26x: the codec id may be wrong(MPEG_KEDA_H265_FROM_H264)
+    if (pkt->codecid != pes->codecid && PSI_STREAM_RESERVED != pkt->codecid
+        && (mpeg_packet_is_mpeg12(pkt->codecid) || mpeg_packet_is_h26x(pkt->codecid) != mpeg_packet_is_h26x(pes->codecid)))
     {
         r = mpeg_packet_flush(pkt, pes, handler, param); // codec changed
         pkt->codecid = PSI_STREAM_RESERVED;
