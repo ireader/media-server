@@ -22,20 +22,23 @@ int rtsp_server_reply_get_parameter(struct rtsp_server_t *rtsp, int code, const 
 {
 	static const char* headers[] = { "Content-Type", "Content-Encoding",  "Content-Language" };
 
-	int i, len;
+	int i, r, len;
 	char buffer[1024];
 	const char* value;
 
 	// copy headers
 	buffer[0] = 0;
-	for (len = i = 0; i < sizeof(headers) / sizeof(headers[0]) && len < sizeof(buffer); i++)
+	for (r = len = i = 0; i < sizeof(headers) / sizeof(headers[0]) && r >= 0 && len >= 0 && len < sizeof(buffer); i++)
 	{
 		value = http_get_header_by_name(rtsp->parser, headers[i]);
 		if (value)
-			len += snprintf(buffer + len, sizeof(buffer) - len, "%s: %s\r\n", headers[i], value);
+		{
+			r = snprintf(buffer + len, sizeof(buffer) - len, "%s: %s\r\n", headers[i], value);
+			len += r;
+		}
 	}
 
-	if (len < 0 || len >= sizeof(buffer))
+	if (r < 0 || len < 0 || len >= sizeof(buffer))
 	{
 		assert(0); // headers too long
 		return -1;
