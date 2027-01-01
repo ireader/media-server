@@ -87,9 +87,21 @@ const uint8_t* AMF3ReadString(const uint8_t* ptr, const uint8_t* end, char* stri
 	}
 	else
 	{
-		*length = v >> 1;
-		memcpy(string, ptr, *length);
-		string[*length] = 0;
-		return ptr + *length;
+		v >>= 1;
+		if (!ptr || ptr + v > end)
+			return NULL;
+
+		if (string && *length > v)
+		{
+			*length = v;
+			memcpy(string, ptr, v);
+			string[v] = 0;
+		}
+		else if (string && *length > 0)
+		{
+			*length = 0;
+			string[0] = 0; // fix: string buffer access overflow
+		}
+		return ptr + v;
 	}
 }
