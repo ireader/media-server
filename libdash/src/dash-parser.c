@@ -732,7 +732,7 @@ static int dash_tag_subset(struct dash_parser_t* parser, void* ptr, const char* 
 	struct dash_period_t* period;
 
 	period = (struct dash_period_t*)ptr;
-	capacity = SUBSET_CAPACITY(period->preselection_count);
+	capacity = SUBSET_CAPACITY(period->subset_count); // fix: [GHSA-rj5j-mpm3-c65h]
 	if (0 != dash_parser_realloc((void**)&period->subsets, &capacity, period->subset_count, SUBSET_INCR, sizeof(period->subsets[0])))
 		return -ENOMEM;
 
@@ -1125,8 +1125,12 @@ static int dash_parser_ontag(struct dash_parser_t* parser, const char* tag, cons
 	//printf("%.*s: %.*s %.*s\n", (int)len, tag, (int)bytes, attrs, (int)ncontent, content);
 	for (i = 0; i < sizeof(s_tags) / sizeof(s_tags[0]) && 0 == r; i++)
 	{
-		if (0 == strcasecmp(s_tags[i].name, tag) && 0 == strcasecmp(s_tags[i].parent, parent))
+		if (0 == strcasecmp(s_tags[i].name, tag))
 		{
+			if (0 != strcasecmp(s_tags[i].parent, parent))
+				return -EINVAL; // parent don't match
+
+			assert(parser->level == 0 || 0 == strcasecmp(s_tags[i].parent, parser->stack[parser->level - 1].tag));
 			ptr = parser->level > 0 ? parser->stack[parser->level - 1].ptr : NULL;
 			ptr = (uint8_t*)ptr + s_tags[i].offset;
 			r = s_tags[i].parser(parser, ptr, attrs, bytes);
@@ -1269,6 +1273,8 @@ static int dash_parser_input(struct dash_parser_t* parser, const char* data, siz
 			}
 
 			r = dash_parser_ontag(parser, tag.name, tag.attr, tag.nattr);
+			if (r < 0)
+				return r;
 
 			assert(parser->level < sizeof(parser->stack) / sizeof(parser->stack[0]));
 			if (0 == (DASH_TAG_FLAG_LINBREAK & tag.flags) && parser->level < sizeof(parser->stack) / sizeof(parser->stack[0]))
