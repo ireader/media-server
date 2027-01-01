@@ -86,7 +86,7 @@ size_t pat_read(struct pat_t *pat, const uint8_t* data, size_t bytes)
 //	uint32_t sector_number = data[6];
 //	uint32_t last_sector_number = data[7];
 
-	if (PAT_TID_PAS != data[0] || section_length + 3 < 8 + 4 /*crc32*/ || section_length + 3 > bytes)
+	if (PAT_TID_PAS != data[0] || section_length < 8 + 4 /*crc32*/ - 3 || section_length > bytes - 3)
 	{
 		assert(0);
 		return 0; // invalid data length
@@ -101,7 +101,7 @@ size_t pat_read(struct pat_t *pat, const uint8_t* data, size_t bytes)
     // TODO: version_number change, reload pmts
 
 	// 4:CRC, 5:follow section_length item
-	for(i = 8; i + 4 <= section_length + 8 - 5 - 4/*CRC32*/ && section_length + 3 <= bytes; i += 4)
+	for(i = 8; i + 4 <= section_length + 3 - 4/*CRC32*/; i += 4)
 	{
         pn = (data[i] << 8) | data[i+1];
         pid = ((data[i+2] & 0x1F) << 8) | data[i+3];
