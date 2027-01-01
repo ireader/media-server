@@ -23,8 +23,8 @@ struct hls_parser_t
 
 	size_t segment_capacity;
 	struct hls_segment_t* segment;
-	struct hls_segment_t* key_segment; // last segment has key
 	struct hls_playlist_t* playlist;
+	size_t last_key_segment; // last key segment index
 };
 
 enum 
@@ -183,7 +183,7 @@ static int hls_ext_x_key(struct hls_parser_t* parser, const char* data, size_t b
 	// Initialization Section declared by an EXT-X-MAP tag that appears
 	// between it and the next EXT-X-KEY tag in the Playlist file with the
 	// same KEYFORMAT attribute (or the end of the Playlist file).
-	parser->key_segment = parser->segment; // save key_segment
+	parser->last_key_segment = parser->segment - parser->playlist->segments; // save key_segment
 	return 0;
 }
 
@@ -591,8 +591,8 @@ static int hls_parser_fetch_segment(struct hls_parser_t* parser)
 	parser->segment->map.offset = -1;
 
 	// copy default key
-	if (parser->key_segment)
-		memcpy(&parser->segment->key, &parser->key_segment->key, sizeof(parser->segment->key));
+	if (parser->last_key_segment >= 0 && parser->last_key_segment < parser->playlist->count) // fix: [GHSA-hw6v-v9gv-f8m3]
+		memcpy(&parser->segment->key, &parser->playlist->segments[parser->last_key_segment].key, sizeof(parser->segment->key));
 	return 0;
 }
 
@@ -710,6 +710,7 @@ int hls_playlist_parse(struct hls_playlist_t** playlist, const char* m3u8, size_
 	struct hls_parser_t parser;
 
 	memset(&parser, 0, sizeof(parser));
+	parser.last_key_segment = -1;
 	parser.playlist = (struct hls_playlist_t*)calloc(1, sizeof(struct hls_playlist_t) + len + 1);
 	if (!parser.playlist)
 		return -ENOMEM;

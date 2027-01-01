@@ -155,7 +155,9 @@ void mov_apply_stco(struct mov_track_t* track)
     for (i = 0, n = 0; i < stbl->stsc_count; i++)
     {
         assert(stbl->stsc[i].first_chunk <= stbl->stco_count);
-        for (j = stbl->stsc[i].first_chunk; j < stbl->stsc[i + 1].first_chunk; j++)
+        for (j = stbl->stsc[i].first_chunk; j < stbl->stsc[i + 1].first_chunk 
+			&& n + stbl->stsc[i].samples_per_chunk <= track->sample_count  // fix: [GHSA-7vhc-577h-hg9q]
+			&& stbl->stsc[i + 1].first_chunk <= stbl->stco_count + 1; j++)
         {
             chunk_offset = stbl->stco[j - 1]; // chunk start from 1
             for (k = 0; k < stbl->stsc[i].samples_per_chunk; k++, n++)

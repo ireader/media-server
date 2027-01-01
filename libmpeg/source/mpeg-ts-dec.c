@@ -34,7 +34,7 @@ static uint32_t adaptation_filed_read(struct ts_adaptation_field_t *adp, const u
 
 	assert(bytes <= TS_PACKET_SIZE);
 	adp->adaptation_field_length = data[i++];
-	if(adp->adaptation_field_length > 0)
+	if(adp->adaptation_field_length > 0 && adp->adaptation_field_length < bytes)
 	{
 		adp->discontinuity_indicator = (data[i] >> 7) & 0x01;
 		adp->random_access_indicator = (data[i] >> 6) & 0x01;

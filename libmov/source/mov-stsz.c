@@ -1,5 +1,6 @@
 #include "mov-internal.h"
 #include <errno.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <assert.h>
@@ -14,6 +15,8 @@ int mov_read_stsz(struct mov_t* mov, const struct mov_box_t* box)
 	mov_buffer_r24(&mov->io); /* flags */
 	sample_size = mov_buffer_r32(&mov->io);
 	sample_count = mov_buffer_r32(&mov->io);
+	if (sample_count >= UINT32_MAX)
+		return -EINVAL;
 
 	assert(0 == track->sample_count && NULL == track->samples); // duplicated STSZ atom
 	if (track->sample_count < sample_count)
@@ -52,6 +55,8 @@ int mov_read_stz2(struct mov_t* mov, const struct mov_box_t* box)
 	mov_buffer_r24(&mov->io); /* reserved */
 	field_size = mov_buffer_r8(&mov->io);
 	sample_count = mov_buffer_r32(&mov->io);
+	if (sample_count >= UINT32_MAX)
+		return -EINVAL;
 
 	assert(4 == field_size || 8 == field_size || 16 == field_size);
 	assert(0 == track->sample_count && NULL == track->samples); // duplicated STSZ atom

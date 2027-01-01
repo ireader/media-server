@@ -15,6 +15,7 @@ int mov_read_trex(struct mov_t* mov, const struct mov_box_t* box)
 
 	track = mov_fetch_track(mov, track_ID);
     if (NULL == track) return -1;
+	mov->track = track; // fix: [GHSA-vrrm-2h9w-8jf6]
 
 	track->trex.default_sample_description_index = mov_buffer_r32(&mov->io); /* default_sample_description_index */
 	track->trex.default_sample_duration = mov_buffer_r32(&mov->io); /* default_sample_duration */

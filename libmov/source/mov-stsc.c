@@ -1,5 +1,6 @@
 #include "mov-internal.h"
 #include <errno.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <assert.h>
 
@@ -22,6 +23,8 @@ int mov_read_stsc(struct mov_t* mov, const struct mov_box_t* box)
 	mov_buffer_r8(&mov->io); /* version */
 	mov_buffer_r24(&mov->io); /* flags */
 	entry_count = mov_buffer_r32(&mov->io);
+	if (entry_count >= UINT32_MAX)
+		return -EINVAL;
 
 	assert(0 == stbl->stsc_count && NULL == stbl->stsc); // duplicated STSC atom
 	if (stbl->stsc_count < entry_count)

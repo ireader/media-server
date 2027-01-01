@@ -236,14 +236,14 @@ struct dash_representation_base_t
 	struct
 	{
 		unsigned int interval;
-		int type; // media, bitstream
+		char* type; // media, bitstream
 	} *switchings; // Switching
 
 	size_t random_access_count;
 	struct
 	{
 		unsigned int interval;
-		int type; // closed, open, gradual
+		char* type; // closed, open, gradual
 		int64_t min_buffer_time;
 		unsigned int bandwidth;
 	} *random_accesses; // RandomAccess

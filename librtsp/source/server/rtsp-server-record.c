@@ -35,16 +35,16 @@ int rtsp_server_record(struct rtsp_server_t *rtsp, const char* uri)
 
 int rtsp_server_reply_record(struct rtsp_server_t *rtsp, int code, const int64_t *nptstart, const int64_t *nptend)
 {
-    int len = 0;
+    int r = 0;
     char header[128] = { 0 };
 
     if (nptstart)
     {
         if (nptend)
-            len += snprintf(header + len, sizeof(header) - len, "Range: npt=%.3f-%.3f\r\n", (float)(*nptstart / 1000.0f), (float)(*nptend / 1000.0f));
+            r = snprintf(header, sizeof(header), "Range: npt=%.3f-%.3f\r\n", (float)(*nptstart / 1000.0f), (float)(*nptend / 1000.0f));
         else
-            len += snprintf(header + len, sizeof(header) - len, "Range: npt=%.3f-\r\n", (float)(*nptstart / 1000.0f));
+            r = snprintf(header, sizeof(header), "Range: npt=%.3f-\r\n", (float)(*nptstart / 1000.0f));
     }
 
-    return rtsp_server_reply2(rtsp, code, header, NULL, 0);
+    return r < 0 ? r : rtsp_server_reply2(rtsp, code, header, NULL, 0);
 }

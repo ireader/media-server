@@ -246,7 +246,7 @@ int mov_writer_write(struct mov_writer_t* writer, int track, const void* data, s
 	struct mov_sample_t* sample;
 
     assert(bytes < UINT32_MAX);
-	if (track < 0 || track >= (int)writer->mov.track_count)
+	if (track < 0 || track >= (int)writer->mov.track_count || UINT32_MAX - writer->mov.track->sample_offset > 1024)
 		return -ENOENT;
 	
 	mov = &writer->mov;

@@ -190,7 +190,7 @@ int mpeg4_vvc_decoder_configuration_record_load(const uint8_t* data, size_t byte
 		if ((nalutype & 0x1f) != H266_DCI && (nalutype & 0x1f) != H266_OPI)
 			n = mpeg4_bits_read_uint16(&bits, 16);
 
-		for (j = 0; j < n; j++)
+		for (j = 0; j < n && 0 == mpeg4_bits_error(&bits); j++)
 		{
 			if (vvc->numOfArrays >= sizeof(vvc->nalu) / sizeof(vvc->nalu[0]))
 			{
@@ -203,11 +203,14 @@ int mpeg4_vvc_decoder_configuration_record_load(const uint8_t* data, size_t byte
 			vvc->nalu[vvc->numOfArrays].type = nalutype & 0x1F;
 			vvc->nalu[vvc->numOfArrays].bytes = k;
 			vvc->nalu[vvc->numOfArrays].data = dst;
-			memcpy(vvc->nalu[vvc->numOfArrays].data, data + bits.bits / 8, k);
-			vvc->numOfArrays++;
+			if (mpeg4_bits_remain(&bits) / 8 >= k)
+			{
+				memcpy(vvc->nalu[vvc->numOfArrays].data, data + bits.bits / 8, k);
+				vvc->numOfArrays++;
+				dst += k;
+			}
 
 			mpeg4_bits_skip(&bits, (uint64_t)k * 8);
-			dst += k;
 		}
 	}
 

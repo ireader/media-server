@@ -60,7 +60,7 @@ static int rtp_decode_mpeg4_generic(void* p, const void* packet, int bytes)
 			// fragment ?
 			assert(1 == au_numbers);
 			pkt.payload = pau;
-			pkt.payloadlen = size;
+			pkt.payloadlen = pend - pau; // fix: [GHSA-r3fm-ffx2-4762]
 			rtp_payload_write(helper, &pkt);
 			return 1;
 		}

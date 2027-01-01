@@ -732,7 +732,7 @@ static int dash_tag_subset(struct dash_parser_t* parser, void* ptr, const char* 
 	struct dash_period_t* period;
 
 	period = (struct dash_period_t*)ptr;
-	capacity = SUBSET_CAPACITY(period->preselection_count);
+	capacity = SUBSET_CAPACITY(period->subset_count); // fix: [GHSA-rj5j-mpm3-c65h]
 	if (0 != dash_parser_realloc((void**)&period->subsets, &capacity, period->subset_count, SUBSET_INCR, sizeof(period->subsets[0])))
 		return -ENOMEM;
 
@@ -761,7 +761,7 @@ static int dash_tag_switching(struct dash_parser_t* parser, void* ptr, const cha
 		return -ENOMEM;
 
 	DASH_TAG_ATTR_VALUE(attrs[0], ATTR_VALUE_TYPE_UINT32, "interval", &base->switchings[base->switching_count].interval);
-	DASH_TAG_ATTR_VALUE(attrs[1], ATTR_VALUE_TYPE_STRING, "type", &base->switchings[base->switching_count].type);
+	DASH_TAG_ATTR_VALUE(attrs[1], ATTR_VALUE_TYPE_STRING, "type", &base->switchings[base->switching_count].type); // fix: [GHSA-gv2p-jjj5-gj5h]
 
 	r = dash_parse_attrs(attr, len, attrs, sizeof(attrs) / sizeof(attrs[0]));
 	if (0 != r)
@@ -1049,7 +1049,7 @@ static const struct
 	{ "RandomAccess",				"Representation",	dash_tag_random_access, offsetof(struct dash_representation_t, base) },
 	{ "GroupLabel",					"Representation",	dash_tag_label, offsetof(struct dash_representation_t, base) + offsetof(struct dash_representation_base_t, group_labels) },
 	{ "Label",						"Representation",	dash_tag_label, offsetof(struct dash_representation_t, base) + offsetof(struct dash_representation_base_t, labels) },
-	{ "BaseURL",					"Representation",	dash_tag_baseurl, offsetof(struct dash_adaptation_set_t, base_urls) },
+	{ "BaseURL",					"Representation",	dash_tag_baseurl, offsetof(struct dash_representation_t, base_urls) },
 	{ "SubRepresentation",			"Representation",	dash_tag_subrepresentation, 0 },
 	{ "SegmentBase",				"Representation",	dash_tag_segment_base, offsetof(struct dash_representation_t, segment) },
 	{ "SegmentList",				"Representation",	dash_tag_segment_list, offsetof(struct dash_representation_t, segment) },
@@ -1123,10 +1123,17 @@ static int dash_parser_ontag(struct dash_parser_t* parser, const char* tag, cons
 	r = 0;
 	parent = parser->level > 0 ? parser->stack[parser->level - 1].tag : "";
 	//printf("%.*s: %.*s %.*s\n", (int)len, tag, (int)bytes, attrs, (int)ncontent, content);
-	for (i = 0; i < sizeof(s_tags) / sizeof(s_tags[0]) && 0 == r; i++)
+	for (i = 0; i < sizeof(s_tags) / sizeof(s_tags[0]); i++)
 	{
-		if (0 == strcasecmp(s_tags[i].name, tag) && 0 == strcasecmp(s_tags[i].parent, parent))
+		if (0 == strcasecmp(s_tags[i].name, tag))
 		{
+			if (0 != strcasecmp(s_tags[i].parent, parent))
+			{
+				r = -EINVAL; // parent don't match, try next
+				continue; // fix: [GHSA-6qxm-wggj-p587] with different parent
+			}
+
+			assert(parser->level == 0 || 0 == strcasecmp(s_tags[i].parent, parser->stack[parser->level - 1].tag));
 			ptr = parser->level > 0 ? parser->stack[parser->level - 1].ptr : NULL;
 			ptr = (uint8_t*)ptr + s_tags[i].offset;
 			r = s_tags[i].parser(parser, ptr, attrs, bytes);
@@ -1239,6 +1246,11 @@ static int dash_parser_input(struct dash_parser_t* parser, const char* data, siz
 			memcpy(&tag, &tag2, sizeof(tag));
 			continue; // ignore declaration/comments/cdata
 		}
+		else if (next == NULL || next == data + bytes)
+		{
+			r = -EINVAL;
+			break; // fix: [GHSA-jwg8-vv2g-3pgf] don't have end tag
+		}
 
 		assert( /*'<' == *tag.ptr &&*/ '>' == *tag.end);
 		assert(tag.name && tag.nlen > 0);
@@ -1269,6 +1281,8 @@ static int dash_parser_input(struct dash_parser_t* parser, const char* data, siz
 			}
 
 			r = dash_parser_ontag(parser, tag.name, tag.attr, tag.nattr);
+			if (r < 0)
+				return r;
 
 			assert(parser->level < sizeof(parser->stack) / sizeof(parser->stack[0]));
 			if (0 == (DASH_TAG_FLAG_LINBREAK & tag.flags) && parser->level < sizeof(parser->stack) / sizeof(parser->stack[0]))
@@ -1408,7 +1422,7 @@ static void dash_adaptation_set_free(struct dash_adaptation_set_t* set)
 
 	dash_segment_free(&set->segment);
 
-	for (k = 0; k < set->content_component_count; k++)
+	for (k = 0; k < set->representation_count; k++) // fix: [GHSA-7cf2-3m69-63wf]
 	{
 		dash_representation_free(&set->representations[k]);
 	}

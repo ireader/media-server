@@ -386,7 +386,7 @@ int rtsp_media_sdp(const char* s, int len, struct rtsp_media_t* medias, int coun
 /// @return -0-no media, >0-ok, <0-error
 int rtsp_media_to_sdp(const struct rtsp_media_t* m, char* line, int bytes)
 {
-	int i, n;
+	int i, r, n;
 	int setup = 0;
 	int port = m->port[0];
 
@@ -398,35 +398,45 @@ int rtsp_media_to_sdp(const struct rtsp_media_t* m, char* line, int bytes)
 		//	port = options->m[i].port[0];
 	}
 
-	n = snprintf(line, bytes, "m=%s %d %s", m->media, port, m->proto);
-	for (i = 0; i < m->avformat_count && n < bytes; i++)
+	n = r = snprintf(line, bytes, "m=%s %d %s", m->media, port, m->proto);
+	for (i = 0; i < m->avformat_count && r > 0 && n > 0 && n < bytes; i++)
 	{
 		if (m->avformats[i].fmt >= 96 && !m->avformats[i].encoding[0])
 			continue; // ignore empty encoding
-		n += snprintf(line + n, bytes - n, " %d", m->avformats[i].fmt);
+		r = snprintf(line + n, bytes - n, " %d", m->avformats[i].fmt);
+		n += r;
 	}
-	n += snprintf(line + n, bytes > n ? bytes - n : 0, "\n");
+	r = snprintf(line + n, bytes > n ? bytes - n : 0, "\n");
+	n += r;
 
-	for (i = 0; i < m->avformat_count && n >= 0 && n < bytes; i++)
+	for (i = 0; i < m->avformat_count && r > 0 && n > 0 && n < bytes; i++)
 	{
 		if (!m->avformats[i].encoding[0])
 			continue;
 
 		if (SDP_M_MEDIA_VIDEO == sdp_option_media_from(m->media))
 		{
-			n += snprintf(line + n, bytes - n, "a=rtpmap:%d %s/%d\n", m->avformats[i].fmt, m->avformats[i].encoding, m->avformats[i].rate ? m->avformats[i].rate : 90000);
-			if(n >= 0 && n < bytes && m->avformats[i].fmtp && m->avformats[i].fmtp[0])
-				n += snprintf(line + n, bytes - n, "a=fmtp:%s\n", m->avformats[i].fmtp);
+			r = snprintf(line + n, bytes - n, "a=rtpmap:%d %s/%d\n", m->avformats[i].fmt, m->avformats[i].encoding, m->avformats[i].rate ? m->avformats[i].rate : 90000);
+			n += r;
+			if (r > 0 && n > 0 && n < bytes && m->avformats[i].fmtp && m->avformats[i].fmtp[0])
+			{
+				r = snprintf(line + n, bytes - n, "a=fmtp:%s\n", m->avformats[i].fmtp);
+				n += r;
+			}
 		}
 		else if (SDP_M_MEDIA_AUDIO == sdp_option_media_from(m->media))
 		{
 			if(m->avformats[i].channel > 0)
-				n += snprintf(line + n, bytes - n, "a=rtpmap:%d %s/%d/%d\n", m->avformats[i].fmt, m->avformats[i].encoding, m->avformats[i].rate, m->avformats[i].channel);
+				r = snprintf(line + n, bytes - n, "a=rtpmap:%d %s/%d/%d\n", m->avformats[i].fmt, m->avformats[i].encoding, m->avformats[i].rate, m->avformats[i].channel);
 			else
-				n += snprintf(line + n, bytes - n, "a=rtpmap:%d %s/%d\n", m->avformats[i].fmt, m->avformats[i].encoding, m->avformats[i].rate);
+				r = snprintf(line + n, bytes - n, "a=rtpmap:%d %s/%d\n", m->avformats[i].fmt, m->avformats[i].encoding, m->avformats[i].rate);
+			n += r;
 
-			if (n >= 0 && n < bytes && m->avformats[i].fmtp && m->avformats[i].fmtp[0])
-				n += snprintf(line + n, bytes - n, "a=fmtp:%s\n", m->avformats[i].fmtp);
+			if (r > 0 && n > 0 && n < bytes && m->avformats[i].fmtp && m->avformats[i].fmtp[0])
+			{
+				r = snprintf(line + n, bytes - n, "a=fmtp:%s\n", m->avformats[i].fmtp);
+				n += r;
+			}
 		}
 	}
 
@@ -436,22 +446,29 @@ int rtsp_media_to_sdp(const struct rtsp_media_t* m, char* line, int bytes)
 	//		n += snprintf(answer+n, sizeof(answer)-n, " %d", j);
 	//}
 
-	if (SDP_M_PROTO_TEST_TCP(sdp_option_proto_from(m->proto)))
+	if (SDP_M_PROTO_TEST_TCP(sdp_option_proto_from(m->proto)) && r > 0 && n > 0)
 	{
-		n += snprintf(line + n, bytes - n, "a=setup:%s\n", sdp_option_setup_to(setup));
+		r = snprintf(line + n, bytes - n, "a=setup:%s\n", sdp_option_setup_to(setup));
+		n += r;
 	}
 
-	if (m->nport < 2 || m->port[0] == m->port[1])
+	if ((m->nport < 2 || m->port[0] == m->port[1]) && r > 0 && n > 0)
 	{
-		n += snprintf(line + n, bytes - n, "a=rtcp-mux\n");
+		r = snprintf(line + n, bytes - n, "a=rtcp-mux\n");
+		n += r;
 	}
 
-	n += snprintf(line + n, bytes - n, "a=%s\n", sdp_option_mode_to(m->mode));
-
-	if (m->ssrc.ssrc)
+	if (r > 0 && n > 0)
 	{
-		n += snprintf(line + n, bytes - n, "a=ssrc:%u\n", m->ssrc.ssrc);
+		r = snprintf(line + n, bytes - n, "a=%s\n", sdp_option_mode_to(m->mode));
+		n += r;
 	}
 
-	return n > 0 && n < bytes ? n : -1;
+	if (m->ssrc.ssrc && r > 0 && n > 0)
+	{
+		r = snprintf(line + n, bytes - n, "a=ssrc:%u\n", m->ssrc.ssrc);
+		n += r;
+	}
+
+	return r > 0 ? (n > 0 && n < bytes ? n : -1) : r;
 }

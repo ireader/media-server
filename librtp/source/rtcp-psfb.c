@@ -319,18 +319,20 @@ static int rtcp_psfb_tstn_pack(const rtcp_fir_t* fir, int count, uint8_t* ptr, u
 static int rtcp_psfb_vbcm_unpack(struct rtp_context* ctx, const rtcp_header_t* header, struct rtcp_msg_t* msg, const uint8_t* ptr, size_t bytes)
 {
 	rtcp_vbcm_t vbcm;
+	const uint8_t* end;
 
-	while(bytes > 8)
+	end = ptr + bytes;
+	while(bytes >= 8 && ptr + 8 <= end)
 	{
 		vbcm.ssrc = nbo_r32(ptr);
 		vbcm.sn = ptr[4];
 		vbcm.pt = ptr[5] & 0x7F;
 		vbcm.len = nbo_r16(ptr + 6);
-		if (vbcm.len + 8 > bytes)
+		if (vbcm.len > bytes - 8)
 			return -1;
 
 		vbcm.payload = (uint8_t*)ptr + 8;
-		bytes -= 8 + (vbcm.len + 3) / 4 * 4;
+		bytes -= 8 + (vbcm.len + 3) / 4 * 4; // fix: [GHSA-fm9m-4mhw-hw72] up to 3 bytes more
 		ptr += 8 + (vbcm.len + 3) / 4 * 4;
 
 		memcpy(&msg->u.psfb.u.vbcm, &vbcm, sizeof(vbcm));

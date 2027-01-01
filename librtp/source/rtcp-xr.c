@@ -120,7 +120,7 @@ static int rtcp_xr_lrle_unpack(struct rtp_context* ctx, const rtcp_header_t* hea
 
     len = nbo_r16(ptr + 2);
 
-    if (bytes < 8 || (len + 1) * 4 > bytes)
+    if (bytes < 8 || (size_t)len * 4 > bytes - 4)
         return -1;
 
     len *= 4; // to bytes
@@ -130,9 +130,9 @@ static int rtcp_xr_lrle_unpack(struct rtp_context* ctx, const rtcp_header_t* hea
     source = nbo_r32(ptr + 4);
     seq = nbo_r16(ptr + 8);
     end = nbo_r16(ptr + 10);
-    num = end - seq;
+    num = (((uint32_t)end + 65536) - (uint32_t)seq) % 65536;
 
-    if ((num + 7) / 8 > sizeof(v0))
+    if ((num + 7) / 8 > sizeof(v0)/sizeof(v0[0]))
     {
         v = calloc((num + 7) / 8, sizeof(*v));
         if (!v) return -ENOMEM;
@@ -143,7 +143,7 @@ static int rtcp_xr_lrle_unpack(struct rtp_context* ctx, const rtcp_header_t* hea
         memset(v, 0, (num + 7) / 8 * sizeof(v[0]));
     }
 
-    ptr += 8;
+    ptr += 12;
     len -= 8;
     for(i = 0; len > 2; ptr += 2, len -= 2)
     {
@@ -209,7 +209,7 @@ static int rtcp_xr_drle_unpack(struct rtp_context* ctx, const rtcp_header_t* hea
 
     len = nbo_r16(ptr + 2);
 
-    if (bytes < 8 || (len + 1) * 4 > bytes)
+    if (bytes < 8 || (size_t)len * 4 > bytes - 4)
         return -1;
 
     len *= 4; // to bytes
@@ -219,9 +219,9 @@ static int rtcp_xr_drle_unpack(struct rtp_context* ctx, const rtcp_header_t* hea
     source = nbo_r32(ptr + 4);
     seq = nbo_r16(ptr + 8);
     end = nbo_r16(ptr + 10);
-    num = end - seq;
+    num = (((uint32_t)end + 65536) - (uint32_t)seq) % 65536;
 
-    if ((num + 7) / 8 > sizeof(v0))
+    if ((num + 7) / 8 > sizeof(v0) / sizeof(v0[0]))
     {
         v = calloc((num + 7) / 8, sizeof(*v));
         if (!v) return -ENOMEM;
@@ -232,7 +232,7 @@ static int rtcp_xr_drle_unpack(struct rtp_context* ctx, const rtcp_header_t* hea
         memset(v, 0, (num + 7) / 8 * sizeof(v[0]));
     }
 
-    ptr += 8;
+    ptr += 12;
     len -= 8;
     for (i = 0; len > 2; ptr += 2, len -= 2)
     {
@@ -300,7 +300,7 @@ static int rtcp_xr_prt_unpack(struct rtp_context* ctx, const rtcp_header_t* head
 
     len = nbo_r16(ptr + 2);
 
-    if (bytes < 8 || (len + 1) * 4 > bytes)
+    if (bytes < 8 || (size_t)len * 4 > bytes - 4)
         return -1;
 
     len *= 4; // to bytes
@@ -310,7 +310,7 @@ static int rtcp_xr_prt_unpack(struct rtp_context* ctx, const rtcp_header_t* head
     source = nbo_r32(ptr + 4);
     seq = nbo_r16(ptr + 8);
     end = nbo_r16(ptr + 10);
-    num = end - seq;
+    num = (((uint32_t)end + 65536) - (uint32_t)seq) % 65536;
 
     if (num > sizeof(timestamp0)/sizeof(timestamp0[0]))
     {
@@ -323,7 +323,7 @@ static int rtcp_xr_prt_unpack(struct rtp_context* ctx, const rtcp_header_t* head
         memset(timestamp, 0, num * sizeof(timestamp[0]));
     }
 
-    ptr += 8;
+    ptr += 12;
     len -= 8;
     for (i = 0; len > 4; ptr += 4, len -= 4)
     {
@@ -362,7 +362,7 @@ static int rtcp_xr_rrt_unpack(struct rtp_context* ctx, const rtcp_header_t* head
 
     len = nbo_r16(ptr + 2);
 
-    if (bytes < 12 || (len + 1) * 4 > bytes)
+    if (bytes < 12 || (size_t)len * 4 > bytes - 4)
         return -1;
 
     ntp = nbo_r32(ptr + 4);
@@ -410,11 +410,11 @@ static int rtcp_xr_dlrr_unpack(struct rtp_context* ctx, const rtcp_header_t* hea
     rtcp_dlrr_t* dlrr, dlrr0[32];
 
     len = nbo_r16(ptr + 2);
-    if (bytes < 8 || (len + 1) * 4 > bytes)
+    if (bytes < 8 || (size_t)len * 4 > bytes - 4)
         return -1;
 
     num = len / 3;
-    if (num > sizeof(dlrr0))
+    if (num > sizeof(dlrr0)/sizeof(sizeof(dlrr0[0])))
     {
         dlrr = calloc(num, sizeof(*dlrr));
         if (!dlrr) return -ENOMEM;
@@ -525,7 +525,7 @@ static int rtcp_xr_ecn_unpack(struct rtp_context* ctx, const rtcp_header_t* head
     rtcp_ecn_t ecn;
     
     len = nbo_r16(ptr + 2);
-    if (bytes < 24 || (len + 1) * 4 > bytes)
+    if (bytes < 24 || (size_t)len * 4 > bytes - 4)
         return -1;
     
     ecn.ext_highest_seq = nbo_r32(ptr); // ssrc
