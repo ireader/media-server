@@ -143,6 +143,9 @@
     <ClCompile Include="..\libflv\test\amf0-test.c">
       <Filter>libflv</Filter>
     </ClCompile>
+    <ClCompile Include="..\libflv\test\mpeg4-parameter-set-test.cpp">
+      <Filter>libflv</Filter>
+    </ClCompile>
     <ClCompile Include="..\libflv\test\flv2ts-test.cpp">
       <Filter>libflv</Filter>
     </ClCompile>

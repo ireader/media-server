@@ -200,6 +200,7 @@
     <ClCompile Include="..\libflv\test\h264-flv-test.cpp" />
     <ClCompile Include="..\libflv\test\h265-flv-test.cpp" />
     <ClCompile Include="..\libflv\test\http-flv-live.cpp" />
+    <ClCompile Include="..\libflv\test\mpeg4-parameter-set-test.cpp" />
     <ClCompile Include="..\libflv\test\ts2flv-test.cpp" />
     <ClCompile Include="..\libhls\demo\hls-segmenter-flv.cpp" />
     <ClCompile Include="..\libhls\demo\hls-segmenter-mp4.cpp" />
