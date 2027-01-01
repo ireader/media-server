@@ -348,6 +348,7 @@ void pmt_clear(struct pmt_t* pmt)
 			pes->pkt.data = NULL;
 		}
 		pes->pkt.size = 0;
+		pes->pkt.capacity = 0; // fix: [GHSA-x566-x54j-93vr] mpeg_packet_append with wrong capacity
 
 		if (pes->esinfo)
 		{
