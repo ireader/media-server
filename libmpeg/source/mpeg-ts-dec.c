@@ -34,7 +34,10 @@ static uint32_t adaptation_filed_read(struct ts_adaptation_field_t *adp, const u
 
 	assert(bytes <= TS_PACKET_SIZE);
 	adp->adaptation_field_length = data[i++];
-	if(adp->adaptation_field_length > 0 && adp->adaptation_field_length < bytes)
+	if ((size_t)adp->adaptation_field_length + 1 > bytes)
+		return 0; // invalid length
+
+	if(adp->adaptation_field_length > 0)
 	{
 		adp->discontinuity_indicator = (data[i] >> 7) & 0x01;
 		adp->random_access_indicator = (data[i] >> 6) & 0x01;
@@ -123,6 +126,35 @@ static uint32_t adaptation_filed_read(struct ts_adaptation_field_t *adp, const u
 #define TS_PAYLOAD_UNIT_START_INDICATOR(data)	(data[1] & 0x40)
 #define TS_TRANSPORT_PRIORITY(data)				(data[1] & 0x20)
 
+/// Read the PES header, it may cross TS packets
+/// @param[out] consume header bytes of the data
+/// @return 0-ok, >0-need more data(until the first payload byte), <0-invalid header
+static int ts_demuxer_pes_header(struct pes_t* pes, const uint8_t* data, size_t bytes, size_t* consume)
+{
+	int r;
+	size_t prefix;
+	struct mpeg_bits_t reader;
+
+	if (0 == pes->header_bytes)
+		mpeg_bits_init(&reader, data, bytes);
+	else
+		mpeg_bits_init2(&reader, pes->header, pes->header_bytes, data, bytes);
+	prefix = (size_t)mpeg_bits_readn(&reader, 3);
+	pes->sid = mpeg_bits_read8(&reader);
+	r = pes_read_header(pes, &reader);
+	*consume = mpeg_bits_tell(&reader) - pes->header_bytes;
+	if (MPEG_ERROR_NEED_MORE_DATA == r || (MPEG_ERROR_OK == r && *consume == bytes))
+	{
+		// only header here, 9 + 255 bytes at most
+		memcpy(pes->header + pes->header_bytes, data, bytes);
+		pes->header_bytes += (uint16_t)bytes;
+		return 1;
+	}
+
+	pes->header_bytes = 0;
+	return MPEG_ERROR_OK == r && 0x000001 == prefix ? 0 : -1;
+}
+
 int ts_demuxer_flush(struct ts_demuxer_t* ts)
 {
     uint32_t i, j;
@@ -165,19 +197,20 @@ int ts_demuxer_input(struct ts_demuxer_t* ts, const uint8_t* data, size_t bytes)
     int r = 0;
     uint32_t i, j, k;
 	uint32_t PID;
+	int start;
 	size_t consume;
 	unsigned int count, ver;
-	struct mpeg_bits_t reader;
+	const uint8_t* window;
     struct ts_packet_header_t pkhd;
 
 	// 2.4.3 Specification of the transport stream syntax and semantics
 	// Transport stream packets shall be 188 bytes long.
-	assert(188 == bytes);
+	if (TS_PACKET_SIZE != bytes || TS_SYNC_BYTE != data[0])
+		return 0; // ignore
 
 	// 2.4.3.2 Transport stream packet layer
 	// Table 2-2
     memset(&pkhd, 0, sizeof(pkhd));
-	assert(0x47 == data[0]); // sync_byte
 	PID = ((data[1] << 8) | data[2]) & 0x1FFF;
 	pkhd.transport_error_indicator = (data[1] >> 7) & 0x01;
 	pkhd.payload_unit_start_indicator = (data[1] >> 6) & 0x01;
@@ -192,7 +225,10 @@ int ts_demuxer_input(struct ts_demuxer_t* ts, const uint8_t* data, size_t bytes)
 	i = 4;
 	if(0x02 & pkhd.adaptation_field_control)
 	{
-		i += adaptation_filed_read(&pkhd.adaptation, data + 4, bytes - 4);
+		j = adaptation_filed_read(&pkhd.adaptation, data + 4, bytes - 4);
+		if (0 == j)
+			return 0; // ignore
+		i += j;
 
 		if(pkhd.adaptation.adaptation_field_length > 0 && pkhd.adaptation.PCR_flag)
 		{
@@ -202,7 +238,7 @@ int ts_demuxer_input(struct ts_demuxer_t* ts, const uint8_t* data, size_t bytes)
 		}
 
 		assert(i <= bytes);
-		if (i + (pkhd.payload_unit_start_indicator ? 1 : 0) >= bytes)
+		if (i >= bytes)
 			return 0; // ignore
 	}
     
@@ -247,32 +283,42 @@ int ts_demuxer_input(struct ts_demuxer_t* ts, const uint8_t* data, size_t bytes)
 						if (PID != pes->pid)
                             continue;
 
-						pes->flags |= ((ts->pat.pmts[j].streams[k].cc + 1) % 16) != (uint8_t)pkhd.continuity_counter ? (MPEG_FLAG_PACKET_CORRUPT | MPEG_FLAG_PACKET_LOST) : 0;
-						ts->pat.pmts[j].streams[k].cc = (uint8_t)pkhd.continuity_counter;
-
-                        if (pkhd.payload_unit_start_indicator)
-                        {
-                            size_t s;
-							mpeg_bits_init(&reader, data + i, bytes - i);
-							s = mpeg_bits_readn(&reader, 3);
-							pes->sid = mpeg_bits_read8(&reader);
-                            if (MPEG_ERROR_OK != pes_read_header(pes, &reader) || s != 0x000001)
-							{
-								assert(0);
-								return 0; // ignore
-							}
-                            i += (uint32_t)mpeg_bits_tell(&reader);
-
-							pes->flags = (pes->flags & MPEG_FLAG_PACKET_CORRUPT) ? MPEG_FLAG_PACKET_LOST : 0;
-							pes->flags |= pes->data_alignment_indicator ? MPEG_FLAG_IDR_FRAME : 0;
-							pes->have_pes_header = 1;
-						}
-						else if (!pes->have_pes_header)
+						// begin of the payload, without the PCR, it may be changed in the duplicate packet
+						window = data + (i < TS_PACKET_SIZE - sizeof(pes->payload) ? i : TS_PACKET_SIZE - sizeof(pes->payload));
+						if (((pes->cc + 1) % 16) != (uint8_t)pkhd.continuity_counter)
 						{
-							return 0; // ignore, don't have pes header yet
+							// a new segment or 15 lost packets may have the same counter, but not the same payload
+							if (pes->cc == (uint8_t)pkhd.continuity_counter && 0 == memcmp(pes->payload, window, sizeof(pes->payload)))
+								return 0; // duplicate packet
+
+							pes->flags |= MPEG_FLAG_PACKET_CORRUPT | MPEG_FLAG_PACKET_LOST;
+							if (pes->header_bytes < 9 + pes->header[8])
+								pes->header_bytes = 0; // the rest of the PES header is lost
+						}
+						pes->cc = (uint8_t)pkhd.continuity_counter;
+						memcpy(pes->payload, window, sizeof(pes->payload));
+
+						if (pkhd.payload_unit_start_indicator)
+						{
+							pes->have_pes_header = 0;
+							pes->header_bytes = 0;
+							pes->flags = (pes->flags & MPEG_FLAG_PACKET_CORRUPT) ? MPEG_FLAG_PACKET_LOST : 0;
 						}
 
-                        r = pes_packet(&pes->pkt, pes, data + i, bytes - i, &consume, pkhd.payload_unit_start_indicator, ts->onpacket, ts->param);
+						start = 0;
+						if (!pes->have_pes_header)
+						{
+							if (!pkhd.payload_unit_start_indicator && 0 == pes->header_bytes)
+								return 0; // ignore, don't have pes header yet
+							if (0 != ts_demuxer_pes_header(pes, data + i, bytes - i, &consume))
+								return 0; // ignore
+
+							i += (uint32_t)consume;
+							pes->flags |= pes->data_alignment_indicator ? MPEG_FLAG_IDR_FRAME : 0;
+							start = 1;
+						}
+
+						r = pes_packet(&pes->pkt, pes, data + i, bytes - i, &consume, start, ts->onpacket, ts->param);
 						pes->have_pes_header = (r || (0 == pes->pkt.size && pes->len > 0)) ? 0 : 1; // packet completed
                         return r; // find stream
 					}

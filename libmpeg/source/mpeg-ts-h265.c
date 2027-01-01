@@ -116,6 +116,8 @@ int mpeg_h265_find_new_access_unit(const uint8_t* data, size_t bytes, int* vcl)
         }
         else if (nal_type < H265_NAL_VPS)
         {
+            if (end - p - n < 3)
+                return -1; // need more data to check new access unit
             *vcl = (H265_NAL_BLA_W_LP <= nal_type && nal_type <= H265_NAL_RSV_IRAP) ? MPEG_VCL_IDR : MPEG_VCL_P;
         }
         else if (PES_SID_START == p[n])

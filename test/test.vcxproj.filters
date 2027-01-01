@@ -284,6 +284,9 @@
     <ClCompile Include="..\..\sdk\libhttp\test\http-parser-test.c">
       <Filter>libhttp</Filter>
     </ClCompile>
+    <ClCompile Include="..\libmpeg\test\mpeg-packet-test.cpp">
+      <Filter>libmpeg</Filter>
+    </ClCompile>
     <ClCompile Include="..\libmpeg\test\mpeg-ps-dec-test.cpp">
       <Filter>libmpeg</Filter>
     </ClCompile>

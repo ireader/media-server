@@ -24,6 +24,13 @@ struct packet_t
     size_t capacity;
 
 	int vcl; // h.264/h.265 only
+
+	// MPEG-1/2 video only
+	int mpeg12_state;
+	int64_t mpeg12_pts; // pts/dts of the previous input
+	int64_t mpeg12_dts;
+	size_t mpeg12_scan; // next position to find start code
+	uint16_t mpeg12_reference; // temporal_reference
 };
 
 struct pes_t
@@ -83,6 +90,11 @@ struct pes_t
 	int have_pes_header; // TS demuxer only
 	int flags; // TS/PS demuxer only
     struct packet_t pkt;
+
+	// TS demuxer only
+	uint8_t payload[32]; // begin of the last payload, for duplicate packet check
+	uint16_t header_bytes;
+	uint8_t header[9 + 255]; // PES header crossing TS packets
 };
 
 int pes_read_header(struct pes_t *pes, struct mpeg_bits_t* reader);

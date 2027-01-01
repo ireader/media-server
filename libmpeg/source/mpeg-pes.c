@@ -7,6 +7,25 @@
 #include <string.h>
 #include <assert.h>
 
+/// Some encoders set PTS_DTS_flags without the timestamp or don't count it in PES_header_data_length,
+/// so check the prefix '001x'/'0001' and the marker_bit if it isn't in the header
+/// @param[in] end position of the header end
+/// @return 1-ok, 0-no timestamp
+static int pes_read_timestamp(struct mpeg_bits_t* reader, size_t end, uint8_t mask, uint8_t prefix, int64_t* timestamp)
+{
+	uint8_t v8;
+
+	if (mpeg_bits_tell(reader) + 5 > end)
+	{
+		if (mpeg_bits_tell(reader) + 5 > mpeg_bits_length(reader) || prefix != (mask & mpeg_bits_tryread(reader, 1)))
+			return 0;
+	}
+
+	v8 = mpeg_bits_read8(reader);
+	*timestamp = ((((uint64_t)v8 >> 1) & 0x07) << 30) | mpeg_bits_read30(reader);
+	return 1;
+}
+
 /// @return 0-error, other-pes header length
 int pes_read_header(struct pes_t *pes, struct mpeg_bits_t* reader)
 {
@@ -45,32 +64,25 @@ int pes_read_header(struct pes_t *pes, struct mpeg_bits_t* reader)
 	
     if (0x02 & pes->PTS_DTS_flags)
     {
-		v8 = mpeg_bits_read8(reader);
-        //assert(0x20 == (v8 & 0x20));
-        pes->pts = ((((uint64_t)v8 >> 1) & 0x07) << 30) | mpeg_bits_read30(reader);
+        pes_read_timestamp(reader, end, 0xE1, 0x21, &pes->pts);
     }
     //else
     //{
     //    pes->pts = PTS_NO_VALUE;
     //}
 
-    if (0x01 & pes->PTS_DTS_flags)
-    {
-		v8 = mpeg_bits_read8(reader);
-		//assert(0x10 == (v8 & 0x10));
-		pes->dts = ((((uint64_t)v8 >> 1) & 0x07) << 30) | mpeg_bits_read30(reader);
-    }
-    else if(0x02 & pes->PTS_DTS_flags)
+    if (!(0x01 & pes->PTS_DTS_flags) || !pes_read_timestamp(reader, end, 0xF1, 0x11, &pes->dts))
     {
         // has pts
-        pes->dts = pes->pts;
+        if (0x02 & pes->PTS_DTS_flags)
+            pes->dts = pes->pts;
     }
     //else
     //{
     //    pes->dts = PTS_NO_VALUE;
     //}
 
-    if (pes->ESCR_flag)
+    if (pes->ESCR_flag && mpeg_bits_tell(reader) + 6 <= end)
     {
 		v32 = mpeg_bits_read32(reader);
 		v16 = mpeg_bits_read16(reader);
@@ -78,7 +90,7 @@ int pes_read_header(struct pes_t *pes, struct mpeg_bits_t* reader)
 		pes->ESCR_extension = (v16 >> 1) & 0x1FF;
     }
 
-    if (pes->ES_rate_flag)
+    if (pes->ES_rate_flag && mpeg_bits_tell(reader) + 3 <= end)
     {
 		pes->ES_rate = (mpeg_bits_read8(reader) & 0x7F) << 15;
 		pes->ES_rate |= mpeg_bits_read15(reader);
@@ -259,16 +271,22 @@ int pes_read_mpeg1_header(struct pes_t *pes, struct mpeg_bits_t* reader)
 	{
 		v8 = mpeg_bits_read8(reader);
 	} while (0 == mpeg_bits_error(reader) && v8 == 0xFF);
+
+	if (mpeg_bits_error(reader))
+		return MPEG_ERROR_NEED_MORE_DATA;
 	
 	if (0x40 == (0xC0 & v8))
 	{
-		mpeg_bits_skip(reader, 2); // skip STD_buffer_scale / STD_buffer_size
+		mpeg_bits_skip(reader, 1); // first STD byte is already in v8
 		v8 = mpeg_bits_read8(reader);
+		if (mpeg_bits_error(reader))
+			return MPEG_ERROR_NEED_MORE_DATA;
 	}
 
 	if (0x20 == (0xF0 & v8))
 	{
 		pes->pts = ((((uint64_t)v8 >> 1) & 0x07) << 30) | mpeg_bits_read30(reader);
+		pes->dts = pes->pts;
 	}
 	else if (0x30 == (0xF0 & v8))
 	{
@@ -277,9 +295,9 @@ int pes_read_mpeg1_header(struct pes_t *pes, struct mpeg_bits_t* reader)
 		v8 = mpeg_bits_read8(reader);
 		pes->dts = ((((uint64_t)v8 >> 1) & 0x07) << 30) | mpeg_bits_read30(reader);
 	}
-	else
+	else if (0x0F != v8)
 	{
-		assert(0x0F == v8);
+		return MPEG_ERROR_INVALID_DATA;
 	}
 
 	if (mpeg_bits_error(reader))

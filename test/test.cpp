@@ -137,6 +137,7 @@ extern "C" DEF_FUN_VOID(avswg_avs3_test);
 extern "C" DEF_FUN_VOID(mp3_header_test);
 extern "C" DEF_FUN_VOID(opus_head_test);
 extern "C" DEF_FUN_VOID(flac_streaminfo_test);
+extern "C" DEF_FUN_VOID(mpeg_packet_test);
 extern "C" DEF_FUN_VOID(h264_mp4toannexb_test);
 extern "C" DEF_FUN_VOID(sdp_h264_test);
 extern "C" DEF_FUN_VOID(sdp_h265_test);
@@ -260,6 +261,7 @@ int main(int argc, const char* argv[])
         RE_RUN_REG("flac_streaminfo_test", argc, argv);
         RE_RUN_REG("h264_mp4toannexb_test", argc, argv);
         RE_RUN_REG("sdp_test", argc, argv);
+        RE_RUN_REG("mpeg_packet_test", argc, argv);
         RE_RUN_REG("sdp_h264_test", argc, argv);
         RE_RUN_REG("sdp_h265_test", argc, argv);
         RE_RUN_REG("sdp_a_fmtp_test", argc, argv);

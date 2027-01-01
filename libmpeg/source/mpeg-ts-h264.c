@@ -5,6 +5,7 @@
 #include <string.h>
 
 #define H264_NAL_IDR 5
+#define H264_NAL_SPS 7
 #define H264_NAL_AUD 9
 
 /// e.g. 
@@ -16,18 +17,21 @@
 /// @return -1-not found, other nalu position(after 00 00 01)
 int mpeg_h264_find_nalu(const uint8_t* p, size_t bytes, size_t* leading)
 {
-    size_t i, zeros;
-    for (zeros = i = 0; i + 2 /*naltype + 1-data*/ < bytes; i++)
+    size_t i;
+    for (i = 2; i + 2 /*naltype + 1-data*/ < bytes; i++)
     {
-        if (0x01 == p[i] && zeros >= 2)
+        if (p[i] > 0x01)
         {
-            assert(i >= zeros);
-            if (leading)
-                *leading = (zeros > 2 ? 3 : zeros) + 1; // zeros + 0x01
-            return (int)(i + 1);
+            i += 2; // no start code at i, i+1, i+2
+            continue;
         }
 
-        zeros = 0x00 != p[i] ? 0 : (zeros + 1);
+        if (0x01 != p[i] || 0x00 != p[i - 1] || 0x00 != p[i - 2])
+            continue;
+
+        if (leading)
+            *leading = (i > 2 && 0x00 == p[i - 3]) ? 4 : 3; // zeros + 0x01
+        return (int)(i + 1);
     }
 
     return -1;
@@ -158,15 +162,15 @@ int mpeg_h264_find_new_access_unit(const uint8_t* data, size_t bytes, int* vcl)
     return -1;
 }
 
-/// @param[out] codec 1-h264, 2-h265
+/// @param[out] codec 1-h264, 2-h265, 3-h266, 4-mpeg4, 5-mpeg1, 6-mpeg2
 /// @return 0-ok, other-error
 int mpeg_h26x_verify(const uint8_t* data, size_t bytes, int* codec)
 {
     uint32_t h264_flags = 0x01A0U; // sps/pps/idr
     uint64_t h265_flags = 0x700000000ULL; // vps/sps/pps
-    uint32_t h266_flags = 0xC000U; // <vps/>sps/pps
+    uint32_t h266_flags = 0x18000U; // sps/pps, vps is optional
 
-    int n, count;
+    int n, count, sequence;
     size_t leading;
     uint8_t h26x[5][10] = { 0 };
     const uint8_t* p, * end;
@@ -184,14 +188,22 @@ int mpeg_h26x_verify(const uint8_t* data, size_t bytes, int* codec)
         h26x[2][count] = (p[n+1] >> 3) & 0x1f; // h266
         h26x[3][count] = p[n]; // for mpeg4 vop_start_code
         h26x[4][count] = p[n+1]; // for mpeg4 vop_coding_type
+        if (0xB3 == p[n]) // MPEG-1/2 aspect_ratio + frame_rate, never 0. MPEG-4 group_of_vop: the next start code
+            h26x[4][count] = p + n + 4 < end ? p[n+4] : 0;
         ++count;
     }
 
     for(n = 0; n < count; n++)
     {
-        h264_flags &= ~(1U << h26x[0][n]);
-        h265_flags &= ~(1ULL << h26x[1][n]);
-        h266_flags &= ~(1ULL << h26x[2][n]);
+        // MPEG-1/2 slices(00 00 01 01 ~ 00 00 01 AF, in order) look like H.26x nalu:
+        // 1. H.264 IDR must be after SPS
+        // 2. H.265/H.266 parameter sets: nuh_layer_id is 0 and nuh_temporal_id_plus1 is 1
+        if (H264_NAL_IDR != h26x[0][n] || 0 == (h264_flags & (1U << H264_NAL_SPS)))
+            h264_flags &= ~(1U << h26x[0][n]);
+        if (0x01 == h26x[4][n])
+            h265_flags &= ~(1ULL << h26x[1][n]);
+        if (0 == h26x[3][n] && 0x01 == (0x07 & h26x[4][n]))
+            h266_flags &= ~(1U << h26x[2][n]);
     }
     
     if (0 == h264_flags && 0 != h265_flags && 0 != h266_flags)
@@ -212,11 +224,29 @@ int mpeg_h26x_verify(const uint8_t* data, size_t bytes, int* codec)
         *codec = 3;
         return 0;
     }
-    else if (0xB0 == h26x[3][0] && 0 == (0x30 & h26x[4][0]))
+
+    for (sequence = n = 0; n < count; n++)
     {
-        // match VOP start code
-        *codec = 4;
-        return 0;
+        if (0 == n && 0xB0 == h26x[3][n] && 0 == (0x30 & h26x[4][n]))
+        {
+            // match VOP start code
+            *codec = 4;
+            return 0;
+        }
+        else if (0xB5 == h26x[3][n] && 0x10 == (0xF0 & h26x[4][n]))
+        {
+            // match MPEG-2 sequence extension
+            *codec = 6;
+            return 0;
+        }
+        else if (0x00 == h26x[3][n] && sequence)
+        {
+            // match MPEG-1 sequence header + [user data] + [GOP header] + picture
+            *codec = 5;
+            return 0;
+        }
+
+        sequence = (0xB3 == h26x[3][n] && 0 != h26x[4][n]) || (sequence && (0xB2 == h26x[3][n] || 0xB8 == h26x[3][n]));
     }
 
     return -1;
