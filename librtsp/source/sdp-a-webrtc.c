@@ -187,7 +187,8 @@ int sdp_a_fingerprint(const char* s, int n, char hash[16], char fingerprint[128]
 
     t.s = s;
     t.e = s + n;
-    if (!sdp_get_token(&t, &k, " ") || !sdp_get_token(&t, &v, " "))
+    if (!sdp_get_token(&t, &k, " ") || !sdp_get_token(&t, &v, " ")
+        || k.n >= 16 || v.n >= 128) // fix: [GHSA-x7v7-w292-g5jw]
         return -1;
 
     sdp_strcpy(hash, k.p, k.n);
@@ -211,7 +212,7 @@ int sdp_a_group(const char* s, int n, char semantics[32], char*** groups, int* c
 
     t.s = s;
     t.e = s + n;
-    if (!sdp_get_token(&t, &k, " "))
+    if (!sdp_get_token(&t, &k, " ") || k.n >= 32) // fix: [GHSA-vvqc-p45w-9pwp]
         return -1;
 
     sdp_strcpy(semantics, k.p, k.n);
@@ -368,7 +369,7 @@ int sdp_a_mid(const char* s, int n, char tag[256])
 
     t.s = s;
     t.e = s + n;
-    if (!sdp_get_token(&t, &k, " ") || k.n > 256)
+    if (!sdp_get_token(&t, &k, " ") || k.n >= 256) // fix: [GHSA-2f6g-9f5h-8m2c]
         return -1;
 
     sdp_strcpy(tag, k.p, k.n);
@@ -413,7 +414,7 @@ int sdp_a_orient(const char* s, int n, char orient[16])
 
     t.s = s;
     t.e = s + n;
-    if (!sdp_get_token(&t, &k, " "))
+    if (!sdp_get_token(&t, &k, " ") || k.n >= 16) // fix: [GHSA-g7wr-24gw-jvc9]
         return -1;
 
     sdp_strcpy(orient, k.p, k.n);

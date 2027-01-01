@@ -35,23 +35,26 @@ int rtsp_server_play(struct rtsp_server_t *rtsp, const char* uri)
 
 int rtsp_server_reply_play(struct rtsp_server_t *rtsp, int code, const int64_t *nptstart, const int64_t *nptend, const char* rtp)
 {
-	int n = 0;
+	int r, n;
 	char header[1024] = { 0 };
 
-	if (n >= 0 && nptstart)
+	r = n = 0;
+	if (n >= 0 && n < sizeof(header) && nptstart)
 	{
 		if (nptend)
-			n += snprintf(header + n, sizeof(header) - n, "Range: npt=%.3f-%.3f\r\n", (float)(*nptstart / 1000.0f), (float)(*nptend / 1000.0f));
+			r = snprintf(header + n, sizeof(header) - n, "Range: npt=%.3f-%.3f\r\n", (float)(*nptstart / 1000.0f), (float)(*nptend / 1000.0f));
 		else
-			n += snprintf(header + n, sizeof(header) - n, "Range: npt=%.3f-\r\n", (float)(*nptstart / 1000.0f));
+			r = snprintf(header + n, sizeof(header) - n, "Range: npt=%.3f-\r\n", (float)(*nptstart / 1000.0f));
+		n += r;
 	}
 
-	if (n >= 0 && rtp)
+	if (r >= 0 && n >= 0 && n < sizeof(header) && rtp)
 	{
-		n += snprintf(header + n, sizeof(header) - n, "RTP-Info: %s\r\n", rtp);
+		r = snprintf(header + n, sizeof(header) - n, "RTP-Info: %s\r\n", rtp);
+		n += r;
 	}
 
-	if (n < 0 || n >= sizeof(header))
+	if (r < 0 || n < 0 || n >= sizeof(header))
 	{
 		assert(0); // rtp-info too long
 		return -1;

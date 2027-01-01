@@ -17,6 +17,8 @@
 
 //#define MKV_LIVE_STREAMING 1
 
+#define VINTMAX 72057594037927934 // 2^56 - 2
+
 #ifndef offsetof
 #define offsetof(s, m)   (size_t)&(((s*)0)->m)
 #endif
@@ -152,6 +154,8 @@ static int ebml_value_parse_binary(struct mkv_reader_t* reader, struct mkv_eleme
 	assert(node->parent);
 	v = (struct ebml_binary_t*)((uint8_t*)node->parent->ptr + node->e->offset);
 	assert(EBML_TYPE_STRING == node->e->type || EBML_TYPE_UTF8 == node->e->type || EBML_TYPE_BINARY == node->e->type);
+	if (node->size < 0 || (uint64_t)node->size >= VINTMAX)
+		return -EINVAL; // fix: [GHSA-p82r-7xj4-p4qp]
 
 	v->len = node->size;
 	v->ptr = malloc(node->size + 1);
@@ -168,6 +172,8 @@ static int ebml_value_parse_string(struct mkv_reader_t* reader, struct mkv_eleme
 	assert(node->parent);
 	v = (void**)((uint8_t*)node->parent->ptr + node->e->offset);
 	assert(EBML_TYPE_STRING == node->e->type || EBML_TYPE_UTF8 == node->e->type || EBML_TYPE_BINARY == node->e->type);
+	if (node->size < 0 || (uint64_t)node->size >= VINTMAX)
+		return -EINVAL;
 
 	*v = malloc(node->size + 1);
 	if (!*v)
@@ -189,6 +195,8 @@ static int ebml_value_parse_date(struct mkv_reader_t* reader, struct mkv_element
 	v = (uint64_t*)((uint8_t*)node->parent->ptr + node->e->offset);
 	assert(EBML_TYPE_DATE == node->e->type);
 	assert(0 == node->size || 8 == node->size);
+	if (0 != node->size && 8 != node->size)
+		return -EINVAL; // fix: [GHSA-6mhw-wp7j-8x5j]
 	mkv_buffer_read(&reader->io, v, node->size);
 	return mkv_buffer_error(&reader->io);
 }
@@ -809,7 +817,12 @@ static int mkv_reader_open(mkv_reader_t* reader, struct mkv_element_t *elements,
 			printf("%s (%" PRId64 ") off: %u\n", e->name, node->size, (unsigned int)node->off);
 #endif
 
-			assert(e->level <= level);
+			if (e->level > level)
+			{
+				assert(0);
+				return -EINVAL; // fix: [GHSA-6xqv-ww96-qpvh] node->parent point to invalid value
+			}
+			
 			while (e->level < level && -1 != e->level)
 			{
 				assert(level > 0);
@@ -823,7 +836,7 @@ static int mkv_reader_open(mkv_reader_t* reader, struct mkv_element_t *elements,
 			}
 
 			node->e = e;
-			node->parent = level > 0 ? &tree[level - 1] : NULL;
+			node->parent = level > 0 ? &tree[level - 1] : NULL; // todo: check node parent id
 			if (EBML_TYPE_MASTER == e->type)
 			{
 				assert(-1 != e->level);
@@ -841,9 +854,10 @@ static int mkv_reader_open(mkv_reader_t* reader, struct mkv_element_t *elements,
 			{
 				mkv_buffer_skip(&reader->io, node->size);
 			}
-			else
+			else if(EBML_TYPE_MASTER != e->type)
 			{
-				assert(EBML_TYPE_MASTER == e->type);
+				assert(0);
+				return -1;
 			}
 		}
 		else

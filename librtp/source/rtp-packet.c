@@ -148,3 +148,11 @@ int rtp_packet_serialize(const struct rtp_packet_t *pkt, void* data, int bytes)
 	memcpy(((uint8_t*)data) + hdrlen, pkt->payload, pkt->payloadlen);
 	return hdrlen + pkt->payloadlen;
 }
+
+int rtp_packet_calc_length(const struct rtp_packet_t* pkt)
+{
+	int hdrlen;
+	assert(0 == (pkt->extlen % 4));
+	hdrlen = RTP_FIXED_HEADER + pkt->rtp.cc * 4 + (pkt->rtp.x ? 4 : 0);
+	return hdrlen + pkt->extlen + pkt->payloadlen;
+}

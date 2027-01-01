@@ -33,6 +33,8 @@ struct flv_demuxer_t
 		struct avswg_avs3_t avs3;
 	} v;
 
+	uint8_t vcodec;
+
 	flv_demuxer_handler handler;
 	void* param;
 
@@ -159,6 +161,13 @@ static int flv_demuxer_video(struct flv_demuxer_t* flv, const uint8_t* data, int
 	n = flv_video_tag_header_read(&video, data, bytes);
 	if (n < 0)
 		return n;
+
+	// fix: [GHSA-xvpf-5h5h-8c94] codec change without sequence header update
+	if (flv->vcodec != video.codecid)
+	{
+		memset(&flv->v, 0, sizeof(flv->v));
+		flv->vcodec = video.codecid;
+	}
 
 	if (FLV_VIDEO_H264 == video.codecid)
 	{

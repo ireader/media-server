@@ -172,7 +172,7 @@ int mpeg_h26x_verify(const uint8_t* data, size_t bytes, int* codec)
 
     int n, count, sequence;
     size_t leading;
-    uint8_t h26x[5][10];
+    uint8_t h26x[5][10] = { 0 };
     const uint8_t* p, * end;
 
     count = 0;

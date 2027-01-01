@@ -206,7 +206,7 @@ int mpeg4_avc_to_nalu(const struct mpeg4_avc_t* avc, uint8_t* data, size_t bytes
 	if (i < avc->nb_sps) return -1; // check length
 
 	// pps
-	for (i = 0; i < avc->nb_pps && bytes >= k + avc->pps[i].bytes + 2; i++)
+	for (i = 0; i < avc->nb_pps && bytes >= k + avc->pps[i].bytes + 4; i++)
 	{
 		if (avc->pps[i].bytes < 4 || !H264_STARTCODE(avc->pps[i].data))
 		{
@@ -260,6 +260,7 @@ void mpeg4_avc_test(void)
 	};
 	unsigned char data[sizeof(src)];
 
+	size_t i;
 	struct mpeg4_avc_t avc;
 	assert(sizeof(src) == mpeg4_avc_decoder_configuration_record_load(src, sizeof(src), &avc));
 	assert(0x42 == avc.profile && 0xe0 == avc.compatibility && 0x1e == avc.level);
@@ -271,6 +272,19 @@ void mpeg4_avc_test(void)
 
 	assert(sizeof(nalu) == mpeg4_avc_to_nalu(&avc, data, sizeof(data)));
 	assert(0 == memcmp(nalu, data, sizeof(nalu)));
+
+	// output buffer exactly fits
+	memset(data, 0xCD, sizeof(data));
+	assert(sizeof(nalu) == mpeg4_avc_to_nalu(&avc, data, sizeof(nalu)));
+	assert(0 == memcmp(nalu, data, sizeof(nalu)) && 0xCD == data[sizeof(nalu)]);
+
+	// output buffer too small
+	for (i = 1; i <= 4; i++)
+	{
+		memset(data, 0xCD, sizeof(data));
+		assert(-1 == mpeg4_avc_to_nalu(&avc, data, sizeof(nalu) - i));
+		assert(0xCD == data[sizeof(nalu) - i]);
+	}
 
 	mpeg4_annexbtomp4_test();
 }

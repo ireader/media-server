@@ -593,6 +593,7 @@ static int rtcp_rtpfb_tcc01_unpack(struct rtp_context* ctx, const rtcp_header_t*
 	msg->u.rtpfb.u.tcc01.cc = cc;
 	msg->u.rtpfb.u.tcc01.begin = seq;
 	msg->u.rtpfb.u.tcc01.timestamp = timestamp | ((timestamp & 0x00800000) ? 0xFF000000 : 0); // signed-24 -> signed-32
+	msg->u.rtpfb.u.tcc01.timestamp <<= 6; // per 64ms
 
 	if (num > sizeof(ccfb0) / sizeof(ccfb0[0]))
 	{
@@ -699,9 +700,10 @@ static int rtcp_rtpfb_tcc01_pack(uint16_t begin, const rtcp_ccfb_t* ccfb, int co
 	if (bytes < 8 || count < 1)
 		return -1;
 
+	timestamp >>= 6; // per 64ms
 	nbo_w16(ptr, begin);
 	nbo_w16(ptr + 2, (uint16_t)count); // placeholder
-	nbo_w32(ptr + 4, ((timestamp & 0xFFFFFF) << 8) | cc);
+	nbo_w32(ptr + 4, ((timestamp & 0x7FFFFF) << 8) | cc); // should be > 0
 	ptr += 8;
 	p = ptr; // chunk pointer
 	n = 8;

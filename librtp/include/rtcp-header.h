@@ -313,7 +313,7 @@ typedef struct _rtcp_rtpfb_t
 			rtcp_ccfb_t* ccfb;
 			int count;
 
-			int32_t timestamp;
+			int32_t timestamp; // reference/report timestamp(ms)
 			uint32_t begin : 16;
 			uint32_t cc : 8; // TCC01 only
 

@@ -206,7 +206,7 @@ void mov_apply_stts(struct mov_track_t* track)
     size_t i, j, n;
     struct mov_stbl_t* stbl = &track->stbl;
 
-    for (i = 0, n = 1; i < stbl->stts_count; i++)
+    for (i = 0, n = 1; i < stbl->stts_count && n-1 + stbl->stts[i].sample_count <= track->sample_count; i++)
     {
         for (j = 0; j < stbl->stts[i].sample_count; j++, n++)
         {
@@ -234,7 +234,7 @@ void mov_apply_ctts(struct mov_track_t* track)
     assert(dts_shift <= 0);
 
     // sample cts/pts
-    for (i = 0, n = 0; i < stbl->ctts_count; i++)
+    for (i = 0, n = 0; i < stbl->ctts_count && n + stbl->ctts[i].sample_count <= track->sample_count; i++)
     {
         for (j = 0; j < stbl->ctts[i].sample_count; j++, n++)
             track->samples[n].pts += (int64_t)((int32_t)stbl->ctts[i].sample_delta - dts_shift); // always as int, fixed mp4box delta version error

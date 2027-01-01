@@ -3,7 +3,7 @@
 int rtsp_server_handle(struct rtsp_server_t *rtsp)
 {
     int64_t v;
-	char protocol[8];
+	char protocol[64]; // fix: [GHSA-j39v-hp8h-mwfc]
 	int major, minor;
 	const char* uri;
 	const char* method;

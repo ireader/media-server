@@ -119,9 +119,11 @@ static int rtp_av1_unpack_obu_append(struct rtp_decode_av1_t* unpacker, const ui
 	const uint8_t* pend;
 
 	pend = data + bytes;
-	size = unpacker->ptr.len + bytes + 9 /*obu_size*/ + 2 /*obu temporal delimiter*/;
+	size = unpacker->ptr.len + bytes + (9 /*obu_size*/ + 2 /*obu temporal delimiter*/) * (unpacker->obu.num+1);
 	if (size > RTP_PAYLOAD_MAX_SIZE || size < 0 || bytes < 2)
 		return -EINVAL;
+	if (unpacker->obu.num < 1 && !start)
+		return -EINVAL; // fix: [GHSA-f23x-5p3j-hr87] write to unpacker->obu.arr[unpacker->obu.num-1].len without start
 
 	if (size >= unpacker->ptr.cap)
 	{
@@ -198,7 +200,7 @@ int rtp_av1_unpack_onframe(struct rtp_decode_av1_t* unpacker)
 	int64_t len;
 	r = 0;
 
-	if (unpacker->obu.num < unpacker->obu.cap && unpacker->obu.arr[0].len > 0
+	if (unpacker->obu.num > 0 && unpacker->obu.arr[0].len > 0 && unpacker->ptr.len > 0
 #if !defined(RTP_ENABLE_COURRUPT_PACKET)
 		&& 0 == unpacker->lost
 #endif
@@ -304,6 +306,7 @@ static int rtp_av1_unpack_input(void* p, const void* packet, int bytes)
 		lost = 1;
 		unpacker->flags = RTP_PAYLOAD_FLAG_PACKET_LOST;
 		unpacker->ptr.len = 0; // discard previous packets
+		unpacker->obu.num = 0; // fix: [GHSA-qxp2-h68x-v66p]
 	}
 	
 	// check timestamp
@@ -355,7 +358,7 @@ static int rtp_av1_unpack_input(void* p, const void* packet, int bytes)
 		}
 
 		// skip fragment frame OBU size
-		if (ptr + size > pend)
+		if (size < 0 || size > pend - ptr)
 		{
 			//assert(0);
 			//unpacker->size = 0;

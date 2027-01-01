@@ -32,7 +32,7 @@ static int pmt_read_program_descriptor(struct pmt_t* pmt, const uint8_t* data, u
 {
 	uint8_t tag;
 	uint8_t len;
-	uint8_t channels;
+//	uint8_t channels;
 
 	// Registration descriptor
 	while (bytes > 2)
@@ -183,8 +183,8 @@ size_t pmt_read(struct pmt_t *pmt, const uint8_t* data, size_t bytes)
 //	uint32_t reserved4 = (data[10] >> 4) & 0x0F;
 	program_info_length = ((data[10] & 0x0F) << 8) | data[11];
 
-	if (PAT_TID_PMS != data[0] || section_length + 3 < 12 + 4 /*crc32*/ || section_length + 3 > bytes
-		|| program_info_length + 12 /*head*/ > section_length + 3 /*head*/ - 4 /*crc32*/ )
+	if (PAT_TID_PMS != data[0] || section_length < 12 + 4 /*crc32*/ - 3 || section_length > bytes - 3
+		|| program_info_length > section_length + 3 /*head*/ - 4 /*crc32*/ - 12 /*head*/)
 	{
 		assert(0);
 		return 0; // invalid data length
@@ -206,7 +206,7 @@ size_t pmt_read(struct pmt_t *pmt, const uint8_t* data, size_t bytes)
 
 PMT_VERSION_CHANGE:
 	assert(bytes >= section_length + 3); // PMT = section_length + 3
-    for (i = 12 + program_info_length; i + 5 <= section_length + 3 - 4/*CRC32*/ && section_length + 3 <= bytes; i += len + 5) // 9: follow section_length item
+    for (i = 12 + program_info_length; i + 5 <= section_length + 3 - 4/*CRC32*/; i += len + 5) // 9: follow section_length item
 	{
         pid = ((data[i+1] & 0x1F) << 8) | data[i+2];
         len = ((data[i+3] & 0x0F) << 8) | data[i+4];

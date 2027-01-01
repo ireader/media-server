@@ -22,4 +22,7 @@ int rtp_packet_deserialize(struct rtp_packet_t *pkt, const void* data, int bytes
 ///@return <0-error, >0-rtp packet size, =0-impossible
 int rtp_packet_serialize(const struct rtp_packet_t *pkt, void* data, int bytes);
 
+///@return rtp packet header + extension + payload length
+int rtp_packet_calc_length(const struct rtp_packet_t* pkt);
+
 #endif /* !_rtp_packet_h_ */

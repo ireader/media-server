@@ -68,37 +68,41 @@ int rtsp_server_reply(struct rtsp_server_t *rtsp, int code)
 
 int rtsp_server_reply2(struct rtsp_server_t *rtsp, int code, const char* header, const void* data, int bytes)
 {
-	int len;
+	int r, len;
 	rfc822_datetime_t datetime;
 	rfc822_datetime_format(time(NULL), datetime);
 
 	// smpte=0:10:22-;time=19970123T153600Z
-	len = snprintf(rtsp->reply, sizeof(rtsp->reply),
+	r = snprintf(rtsp->reply, sizeof(rtsp->reply),
 		"RTSP/1.0 %d %s\r\n"
 		"CSeq: %u\r\n"
 		"Date: %s\r\n"
 		"User-Agent: %s\r\n",
 		code, rtsp_reason_phrase(code), rtsp->cseq, datetime, USER_AGENT);
+	len = r;
 
 	// session header
-	if (len > 0 && rtsp->session.session[0])
+	if (r >= 0 && len > 0 && len < sizeof(rtsp->reply) && rtsp->session.session[0])
 	{
-		len += snprintf(rtsp->reply + len, sizeof(rtsp->reply) - len, "Session: %s;timeout=%d\r\n", rtsp->session.session, rtsp->session.timeout/1000);
+		r = snprintf(rtsp->reply + len, sizeof(rtsp->reply) - len, "Session: %s;timeout=%d\r\n", rtsp->session.session, rtsp->session.timeout/1000);
+		len += r;
 	}
 
 	// other headers
-	if(len > 0 && header && *header)
+	if(r >= 0 && len > 0 && len < sizeof(rtsp->reply) && header && *header)
 	{
-		len += snprintf(rtsp->reply + len, sizeof(rtsp->reply) - len, "%s", header);
+		r = snprintf(rtsp->reply + len, sizeof(rtsp->reply) - len, "%s", header);
+		len += r;
 	}
 
 	// Last: Add Content-Length
-	if (len > 0)
+	if (r >= 0 && len > 0 && len < sizeof(rtsp->reply))
 	{
-		len += snprintf(rtsp->reply + len, sizeof(rtsp->reply) - len, "Content-Length: %d\r\n\r\n", bytes);
+		r = snprintf(rtsp->reply + len, sizeof(rtsp->reply) - len, "Content-Length: %d\r\n\r\n", bytes);
+		len += r;
 	}
 
-	if (len < 0 || bytes < 0 || len + bytes >= sizeof(rtsp->reply))
+	if (r < 0 || len < 0 || bytes < 0 || len + bytes >= sizeof(rtsp->reply))
 		return rtsp_server_reply(rtsp, 513 /*Message Too Large*/);
 	memcpy(rtsp->reply + len, data, bytes);
 	return rtsp->handler.send(rtsp->sendparam, rtsp->reply, len + bytes);

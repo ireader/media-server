@@ -44,7 +44,7 @@ size_t sdt_read(struct pat_t *pat, const uint8_t* data, size_t bytes)
 {
     struct pmt_t* pmt;
     uint16_t sid;
-    uint32_t i, k, n, section_length;
+    uint32_t i, k, n, section_length, service_end;
     uint8_t tagid, taglen, tagn1, tagn2;
     
     if (bytes < 11)
@@ -63,19 +63,20 @@ size_t sdt_read(struct pat_t *pat, const uint8_t* data, size_t bytes)
 //    uint32_t last_sector_number = data[7];
 //    uint32_t original_network_id = (data[8] << 8) | data[9];
 //    uint32_t reserved4 = data[10];
-    
-    if(PAT_TID_SDT != data[0] || section_length + 3 > bytes)
+
+    assert(bytes >= section_length + 3); // PMT = section_length + 3
+    if(PAT_TID_SDT != data[0] || section_length < 8 + 4/*CRC32*/ - 3 || section_length > bytes - 3)
         return 0;
     
     // TODO: version_number change, reload SDT
     
-    assert(bytes >= section_length + 3); // PMT = section_length + 3
-    for (i = 11; i + 5 <= section_length + 3 - 4/*CRC32*/ && section_length + 3 <= bytes; i += 5 + n) // 9: follow section_length item
+    service_end = 3/*table-id*/ + section_length - 4/*CRC32*/;
+    for (i = 11; i + 5 <= service_end; i += 5 + n) // 9: follow section_length item
     {
         sid = (data[i] << 8) | data[i + 1];
-        n = ((data[i+3] & 0x0F) << 8) | data[i+4];
         // skip reserved/EIT data[i+2]
-        if(i + 5 + n > section_length + 3 - 4)
+        n = ((data[i+3] & 0x0F) << 8) | data[i+4];
+        if(i + 5 + n > service_end)
             continue;
         
         pmt = pat_find(pat, sid);
@@ -89,12 +90,12 @@ size_t sdt_read(struct pat_t *pat, const uint8_t* data, size_t bytes)
             taglen = data[k + 1];
             
             // 6.2.33 Service descriptor (p77)
-            if(0x48 != tagid || k + taglen > i + 5 + n)
+            if(0x48 != tagid || k + 2 + taglen > i + 5 + n || taglen < 3)
                 continue;
             
             //service_type = data[k + 2];
             tagn1 = data[k + 3];
-            if(tagn1 >= sizeof(pmt->provider) || k + 3 + tagn1 > i + 5 + n)
+            if(tagn1 >= sizeof(pmt->provider) || k + 4 + tagn1 > i + 5 + n)
                 continue;
             memcpy(pmt->provider, &data[k+4], tagn1);
             pmt->provider[tagn1] = 0;

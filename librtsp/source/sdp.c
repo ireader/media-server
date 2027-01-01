@@ -202,11 +202,12 @@ struct sdp_t
 	} m;
 };
 
-static inline void sdp_skip_space(struct sdp_t* sdp)
+static inline char sdp_skip_space(struct sdp_t* sdp)
 {
 	char c = sdp->raw[sdp->offset];
 	while(' ' == c || '\t' == c) 
 		c = sdp->raw[++sdp->offset];
+	return c; 
 }
 
 static inline int sdp_token_word(struct sdp_t* sdp, const char* escape)
@@ -219,13 +220,14 @@ static inline int sdp_token_word(struct sdp_t* sdp, const char* escape)
 static inline int sdp_token_crlf(struct sdp_t* sdp)
 {
 	int i;
-	sdp_skip_space(sdp);
+	char c;
 
-	for(i = 0; '\r' == sdp->raw[sdp->offset] || '\n' == sdp->raw[sdp->offset]; i++)
-		++sdp->offset;
+	c = sdp_skip_space(sdp);
+	for(i = 0; '\r' == c || '\n' == c; i++)
+		c = sdp->raw[++sdp->offset];
 	
 	// sdp end line
-	if('\0' == sdp->raw[sdp->offset])
+	if('\0' == c)
 		return 0;
 
 	return i > 0 ? 0 : -1;
@@ -272,9 +274,7 @@ static int sdp_parse_version(struct sdp_t* sdp)
 	if(!sdp) return -1;
 	sdp->v = 0;
 
-	sdp_skip_space(sdp);
-
-	c = sdp->raw[sdp->offset];
+	c = sdp_skip_space(sdp);
 	while('0' <= c && c <= '9')
 	{
 		sdp->v = sdp->v * 10 + (c - '0');
@@ -293,6 +293,7 @@ static int sdp_parse_version(struct sdp_t* sdp)
 // <addrtype> IP4/IP6
 static int sdp_parse_origin(struct sdp_t* sdp)
 {
+	char c;
 	char* v[6];
 	char** vv[6];
 	int i, j, n[6];
@@ -305,15 +306,16 @@ static int sdp_parse_origin(struct sdp_t* sdp)
 	o->c.network = (char*)"IN";
 	o->c.addrtype = (char*)"IP4";
 
-	sdp_skip_space(sdp);
-	for (i = 0; i < 6 && sdp->raw[sdp->offset] && !strchr("\r\n", sdp->raw[sdp->offset]); i++)
+	c = sdp_skip_space(sdp);
+	for (i = 0; i < 6 && c && !strchr("\r\n", c); i++)
 	{
 		v[i] = sdp->raw + sdp->offset;
 		n[i] = sdp_token_word(sdp, " \t\r\n");
-		sdp_skip_space(sdp);
+		c = sdp_skip_space(sdp);
 	}
 
-	sdp_token_crlf(sdp);
+	if (0 != sdp_token_crlf(sdp))
+		return -1;
 	//if (i < 5)
 	//	return 0;
 
@@ -1213,12 +1215,12 @@ struct sdp_t* sdp_parse(const char* s, int len)
 
 	while(sdp->raw[sdp->offset] && !strchr("\r\n", sdp->raw[sdp->offset]))
 	{
-		sdp_skip_space(sdp);
-		c = sdp->raw[sdp->offset++];
+		c = sdp_skip_space(sdp);
 
-		sdp_skip_space(sdp);
-		if('=' != sdp->raw[sdp->offset++])
+		sdp->offset++; // skip key
+		if(!c || '=' != sdp_skip_space(sdp)) // fix: [GHSA-q629-v677-9428] sdp->offset out-of-bounds
 			goto parse_failed;
+		sdp->offset++; // skip '='
 
 		sdp_skip_space(sdp);
 

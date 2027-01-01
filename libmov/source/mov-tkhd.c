@@ -43,7 +43,7 @@ int mov_read_tkhd(struct mov_t* mov, const struct mov_box_t* box)
     uint64_t duration;
     uint32_t track_ID;
 	struct mov_tkhd_t* tkhd;
-    struct mov_track_t* track;
+    //struct mov_track_t* track;
 
 	version = mov_buffer_r8(&mov->io);
 	flags = mov_buffer_r24(&mov->io);
@@ -67,10 +67,13 @@ int mov_read_tkhd(struct mov_t* mov, const struct mov_box_t* box)
 	}
     mov_buffer_skip(&mov->io, 8); // const unsigned int(32)[2] reserved = 0;
 
-    track = mov_fetch_track(mov, track_ID);
-    if (NULL == track) return -1;
+	//track = mov_fetch_track(mov, track_ID);
+	//if (NULL == track) return -1;
+	//mov->track = track;
+	assert(mov->track); // create on mov_read_trak
+	mov->track->tkhd.track_ID = track_ID;
+	++mov->track_count;
 
-    mov->track = track;
     tkhd = &mov->track->tkhd;
 	tkhd->version = version;
     tkhd->flags = flags;
