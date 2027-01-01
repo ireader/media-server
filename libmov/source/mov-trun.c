@@ -20,6 +20,8 @@ int mov_read_trun(struct mov_t* mov, const struct mov_box_t* box)
 	version = mov_buffer_r8(&mov->io); /* version */
 	flags = mov_buffer_r24(&mov->io); /* flags */
 	sample_count = mov_buffer_r32(&mov->io); /* sample_count */
+	if (sample_count >= 0xffffffff || 0xffffffff - sample_count < mov->track->sample_count)
+		return -EINVAL;
 
 	track = mov->track;
 	if (sample_count > 0)
