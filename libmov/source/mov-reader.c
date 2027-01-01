@@ -95,7 +95,10 @@ static int mov_read_trak(struct mov_t* mov, const struct mov_box_t* box)
 {
 	int r;
 
-    mov->track = NULL;
+    mov->track = mov_add_track(mov);
+	if (!mov->track)
+		return -ENOMEM;
+
 	r = mov_reader_box(mov, box);
 	if (0 == r)
 	{
@@ -214,6 +217,7 @@ static struct mov_parse_t s_mov_parse_table[] = {
     { MOV_TAG('C', 'o', 'L', 'L'), MOV_STBL, mov_read_coll },
 	{ MOV_TAG('c', 't', 't', 's'), MOV_STBL, mov_read_ctts },
 	{ MOV_TAG('c', 's', 'l', 'g'), MOV_STBL, mov_read_cslg },
+	{ MOV_TAG('d', 'e', 'c', '3'), MOV_NULL, mov_read_extra }, // dolby EC-3
 	{ MOV_TAG('d', 'i', 'n', 'f'), MOV_MINF, mov_read_default },
     { MOV_TAG('d', 'O', 'p', 's'), MOV_NULL, mov_read_dops },
 	{ MOV_TAG('d', 'r', 'e', 'f'), MOV_DINF, mov_read_dref },
@@ -269,7 +273,6 @@ static struct mov_parse_t s_mov_parse_table[] = {
 	{ MOV_TAG('v', 'm', 'h', 'd'), MOV_MINF, mov_read_vmhd },
     { MOV_TAG('v', 'p', 'c', 'C'), MOV_NULL, mov_read_extra },
 	{ MOV_TAG('v', 'v', 'c', 'C'), MOV_NULL, mov_read_extra },
-	{ MOV_TAG('d', 'e', 'c', '3'), MOV_NULL, mov_read_extra }, // dolby EC-3
 
 	{ 0, 0, NULL } // last
 };
@@ -657,6 +660,8 @@ static int mov_stss_seek(struct mov_track_t* track, int64_t *timestamp)
 
 	prev = track->stbl.stss[mid > 0 ? mid - 1 : mid] - 1;
 	next = track->stbl.stss[mid + 1 < track->stbl.stss_count ? mid + 1 : mid] - 1;
+	if (prev >= track->sample_count || next >= track->sample_count)
+		return -1; // fix: [GHSA-j7c3-27j2-6vv3]
 	if (DIFF(track->samples[prev].dts, clock) < DIFF(track->samples[idx].dts, clock))
 		idx = prev;
 	if (DIFF(track->samples[next].dts, clock) < DIFF(track->samples[idx].dts, clock))
