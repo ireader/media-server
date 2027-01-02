@@ -202,7 +202,7 @@ int mpeg4_hevc_decoder_configuration_record_save(const struct mpeg4_hevc_t* hevc
 				return 0; // don't have enough memory
 
 			array_completeness = hevc->nalu[j].array_completeness;
-			assert(hevc->nalu[i].data + hevc->nalu[j].bytes <= hevc->data + sizeof(hevc->data));
+			assert(hevc->nalu[j].data + hevc->nalu[j].bytes <= hevc->data + sizeof(hevc->data));
 			w16(ptr, hevc->nalu[j].bytes);
 			memcpy(ptr + 2, hevc->nalu[j].data, hevc->nalu[j].bytes);
 			ptr += 2 + hevc->nalu[j].bytes;
@@ -309,6 +309,7 @@ void mpeg4_hevc_test(void)
 		0x00,0x01,0x44,0x01,0xc1,0x73,0xd1,0x89
 	};
 	unsigned char data[sizeof(src)];
+	int i;
 
 	struct mpeg4_hevc_t hevc;
 	assert(sizeof(src) == mpeg4_hevc_decoder_configuration_record_load(src, sizeof(src), &hevc));
@@ -323,6 +324,16 @@ void mpeg4_hevc_test(void)
 
 	assert(sizeof(nalu) == mpeg4_hevc_to_nalu(&hevc, data, sizeof(data)));
 	assert(0 == memcmp(nalu, data, sizeof(nalu)));
+
+	// PPS + SPS + VPS at the end of the buffer
+	memmove(hevc.data + sizeof(hevc.data) - hevc.off, hevc.data, hevc.off);
+	for (i = 0; i < 3; i++)
+		hevc.nalu[i].data += sizeof(hevc.data) - hevc.off;
+	hevc.nalu[3] = hevc.nalu[0];
+	hevc.nalu[0] = hevc.nalu[2];
+	hevc.nalu[2] = hevc.nalu[3];
+	assert(sizeof(src) == mpeg4_hevc_decoder_configuration_record_save(&hevc, data, sizeof(data)));
+	assert(0 == memcmp(src, data, sizeof(src)));
 
 	hevc_annexbtomp4_test();
 }
