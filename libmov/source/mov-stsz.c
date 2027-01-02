@@ -18,13 +18,18 @@ int mov_read_stsz(struct mov_t* mov, const struct mov_box_t* box)
 	if (sample_count >= UINT32_MAX)
 		return -EINVAL;
 
+	// sample_count + 1 must not wrap, and an entry table must fit in the box
+	if (box->size < 12 || sample_count >= SIZE_MAX / sizeof(struct mov_sample_t) || sample_count == UINT32_MAX
+		|| (0 == sample_size && sample_count > (box->size - 12) / 4))
+		return -EINVAL;
+
 	assert(0 == track->sample_count && NULL == track->samples); // duplicated STSZ atom
 	if (track->sample_count < sample_count)
 	{
-		void* p = realloc(track->samples, sizeof(struct mov_sample_t) * (sample_count + 1));
+		void* p = realloc(track->samples, sizeof(struct mov_sample_t) * ((size_t)sample_count + 1));
 		if (NULL == p) return -ENOMEM;
 		track->samples = (struct mov_sample_t*)p;
-		memset(track->samples, 0, sizeof(struct mov_sample_t) * (sample_count + 1));
+		memset(track->samples, 0, sizeof(struct mov_sample_t) * ((size_t)sample_count + 1));
 	}
 	track->sample_count = sample_count;
 
@@ -39,7 +44,6 @@ int mov_read_stsz(struct mov_t* mov, const struct mov_box_t* box)
 			track->samples[i].bytes = sample_size;
 	}
 
-	(void)box;
 	return mov_buffer_error(&mov->io);
 }
 
@@ -58,14 +62,19 @@ int mov_read_stz2(struct mov_t* mov, const struct mov_box_t* box)
 	if (sample_count >= UINT32_MAX)
 		return -EINVAL;
 
-	assert(4 == field_size || 8 == field_size || 16 == field_size);
+	// sample_count + 1 must not wrap, and the entry table must fit in the box
+	if (box->size < 12 || sample_count >= SIZE_MAX / sizeof(struct mov_sample_t) || sample_count == UINT32_MAX
+		|| (4 != field_size && 8 != field_size && 16 != field_size)
+		|| ((uint64_t)sample_count * field_size + 7) / 8 > box->size - 12)
+		return -EINVAL;
+
 	assert(0 == track->sample_count && NULL == track->samples); // duplicated STSZ atom
 	if (track->sample_count < sample_count)
 	{
-		void* p = realloc(track->samples, sizeof(struct mov_sample_t) * (sample_count + 1));
+		void* p = realloc(track->samples, sizeof(struct mov_sample_t) * ((size_t)sample_count + 1));
 		if (NULL == p) return -ENOMEM;
 		track->samples = (struct mov_sample_t*)p;
-		memset(track->samples, 0, sizeof(struct mov_sample_t) * (sample_count + 1));
+		memset(track->samples, 0, sizeof(struct mov_sample_t) * ((size_t)sample_count + 1));
 	}
 	track->sample_count = sample_count;
 
@@ -99,7 +108,6 @@ int mov_read_stz2(struct mov_t* mov, const struct mov_box_t* box)
 		assert(0);
 	}
 
-	(void)box;
 	return mov_buffer_error(&mov->io);
 }
 

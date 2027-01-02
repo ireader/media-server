@@ -26,10 +26,15 @@ int mov_read_stsc(struct mov_t* mov, const struct mov_box_t* box)
 	if (entry_count >= UINT32_MAX)
 		return -EINVAL;
 
+	// entry_count + 1 must not wrap, and the entry table must fit in the box
+	if (box->size < 8 || entry_count >= SIZE_MAX / sizeof(struct mov_stsc_t) || entry_count == UINT32_MAX
+		|| entry_count > (box->size - 8) / 12)
+		return -EINVAL;
+
 	assert(0 == stbl->stsc_count && NULL == stbl->stsc); // duplicated STSC atom
 	if (stbl->stsc_count < entry_count)
 	{
-		void* p = realloc(stbl->stsc, sizeof(struct mov_stsc_t) * (entry_count + 1/*stco count*/));
+		void* p = realloc(stbl->stsc, sizeof(struct mov_stsc_t) * ((size_t)entry_count + 1/*stco count*/));
 		if (NULL == p) return -ENOMEM;
 		stbl->stsc = (struct mov_stsc_t*)p;
 	}
@@ -42,7 +47,6 @@ int mov_read_stsc(struct mov_t* mov, const struct mov_box_t* box)
 		stbl->stsc[i].sample_description_index = mov_buffer_r32(&mov->io);
 	}
 
-	(void)box;
 	return mov_buffer_error(&mov->io);
 }
 
