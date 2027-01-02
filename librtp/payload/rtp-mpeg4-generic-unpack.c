@@ -31,7 +31,7 @@ static int rtp_decode_mpeg4_generic(void* p, const void* packet, int bytes)
 	pend = ptr + pkt.payloadlen;
 
 	// AU-headers-length
-	au_header_length = (ptr[0] << 8) + ptr[1];
+	au_header_length = ((ptr[0] << 8) + ptr[1]);
 	au_header_length = (au_header_length + 7) / 8; // bit -> byte
 
 	if (ptr + au_header_length /*AU-size*/ > pend || au_header_length < 2)

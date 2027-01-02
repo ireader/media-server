@@ -703,6 +703,29 @@ int sip_message_write(const struct sip_message_t* msg, uint8_t* data, int bytes)
 	return (int)((uint8_t*)p - data);
 }
 
+int sip_message_write_helper(const struct sip_message_t* msg, uint8_t** data, int bytes)
+{
+	int size;
+	uint8_t* ptr;
+	size = sip_message_write(msg, *data, bytes);
+	if (size > 0 && size < bytes)
+		return size;
+
+	ptr = malloc(1200 + msg->size);
+	if (!ptr)
+		return -1;
+
+	size = sip_message_write(msg, ptr, 1200 + msg->size);
+	if (size > 0 && size < 1200 + msg->size)
+	{
+		*data = ptr;
+		return size;
+	}
+	
+	free(ptr);
+	return -1;
+}
+
 static inline int sip_message_skip_header(const struct cstring_t* name)
 {
 	int i;

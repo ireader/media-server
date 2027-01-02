@@ -9,7 +9,7 @@
 #include "sys/locker.h"
 #include "list.h"
 
-#define UDP_PACKET_SIZE (4*1024) //1440
+#define UDP_PACKET_SIZE 1472
 
 enum
 {
@@ -34,7 +34,8 @@ struct sip_uac_transaction_t
 	// valid only in [sip_uas_input, sip_uas_reply]
 	// create in sip_uas_input, destroy in sip_uas_reply
 	struct sip_message_t* req;
-	uint8_t data[UDP_PACKET_SIZE];
+	uint8_t mtu[UDP_PACKET_SIZE];
+	uint8_t *data;
 	int size;
 	int reliable; // udp-0, other-1
 	int retransmission; // default 0

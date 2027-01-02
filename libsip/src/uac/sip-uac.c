@@ -247,8 +247,8 @@ int sip_uac_send(struct sip_uac_transaction_t* t, const void* sdp, int bytes, st
 	// message
 	t->req->payload = sdp;
 	t->req->size = bytes;
-	t->size = sip_message_write(t->req, t->data, sizeof(t->data));
-	if (t->size < 0 || t->size >= sizeof(t->data))
+	t->size = sip_message_write_helper(t->req, &t->data, sizeof(t->mtu));
+	if (t->size < 0 /*|| t->size >= sizeof(t->mtu)*/ )
 		return -E2BIG; // payload too long
 
 	return sip_uac_transaction_send(t);

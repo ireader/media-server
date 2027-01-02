@@ -167,7 +167,7 @@ int sip_params_write(const struct sip_params_t* params, char* data, const char* 
 	{
 		param = sip_params_get(params, i);
 
-		if(i > 0) *p++ = sep;
+		if(i > 0 && p < end) *p++ = sep;
 		n = sip_param_write(param, p, end);
 		if (n < 0) return n;
 		p += n;

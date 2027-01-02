@@ -140,7 +140,11 @@ int sip_via_write(const struct sip_via_t* via, char* data, const char* end)
 
 	p = data;
 	if (p < end)
-		p += snprintf(p, end - p, "%.*s/%.*s/%.*s %.*s", (int)via->protocol.n, via->protocol.p, (int)via->version.n, via->version.p, (int)via->transport.n, via->transport.p, (int)via->host.n, via->host.p);
+	{
+		n = snprintf(p, end - p, "%.*s/%.*s/%.*s %.*s", (int)via->protocol.n, via->protocol.p, (int)via->version.n, via->version.p, (int)via->transport.n, via->transport.p, (int)via->host.n, via->host.p);
+		if (n < 0) return n;
+		p += n;
+	}
 
 	if (sip_params_count(&via->params) > 0)
 	{

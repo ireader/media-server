@@ -105,11 +105,11 @@ int sip_uac_ack_3456xx(struct sip_uac_transaction_t* t, const struct sip_message
 
 	// message
 	assert(ack->u.c.uri.scheme.n == 3 && 0 == strncmp("sip", ack->u.c.uri.scheme.p, 3));
-	t->size = sip_message_write(ack, t->data, sizeof(t->data));
+	t->size = sip_message_write_helper(ack, &t->data, sizeof(t->mtu));
 	// destroy sip message
 	sip_message_destroy(ack);
 
-	if (0 != r || t->size <= 0 || t->size >= sizeof(t->data))
+	if (0 != r || t->size <= 0 /*|| t->size >= sizeof(t->mtu)*/ )
 		return 0 == r ? -1 : r; // E2BIG
 	return t->transport.send(t->transportptr, t->data, t->size);
 }
@@ -189,11 +189,11 @@ int sip_uac_ack(struct sip_uac_transaction_t* invite, const void* data, int byte
 	// message
 	ack->payload = data;
 	ack->size = bytes;
-	invite->size = sip_message_write(ack, invite->data, sizeof(invite->data));
+	invite->size = sip_message_write_helper(ack, &invite->data, sizeof(invite->mtu));
 	// destroy sip message
 	sip_message_destroy(ack);
 
-	if (0 != r || invite->size <= 0 || invite->size >= sizeof(invite->data))
+	if (0 != r || invite->size <= 0 /*|| invite->size >= sizeof(invite->mtu)*/ )
 	{
 		locker_unlock(&invite->locker);
 		return 0 == r ? -1 : r; // E2BIG

@@ -81,7 +81,7 @@ static int onFLV(void* /*param*/, int codec, const void* data, size_t bytes, uin
 
 		fwrite(data, bytes, 1, h264);
 	}
-	else if (FLV_AUDIO_MP3 == codec || FLV_AUDIO_OPUS == codec)
+	else if (FLV_AUDIO_MP3 == codec || FLV_AUDIO_OPUS == codec || FLV_AUDIO_G711A == codec || FLV_AUDIO_G711U == codec)
 	{
 		fwrite(data, bytes, 1, aac);
 	}

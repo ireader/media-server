@@ -11,7 +11,7 @@
 #include "sys/locker.h"
 #include "list.h"
 
-#define UDP_PACKET_SIZE (4*1024) //1440
+#define UDP_PACKET_SIZE 1472
 
 enum
 {
@@ -31,7 +31,8 @@ struct sip_uas_transaction_t
 	locker_t locker;
 	int32_t ref;
 
-	uint8_t data[UDP_PACKET_SIZE];
+	uint8_t mtu[UDP_PACKET_SIZE];
+	uint8_t* data;
 	int size;
 	int retransmission; // default 0
 	int reliable; // last transport->reliable, 0-udp, 1-tcp

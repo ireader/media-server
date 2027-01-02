@@ -120,6 +120,7 @@ int sip_message_initack(struct sip_message_t* ack, const struct sip_message_t* o
 
 int sip_message_load(struct sip_message_t* msg, const struct http_parser_t* parser);
 int sip_message_write(const struct sip_message_t* msg, uint8_t* data, int bytes);
+int sip_message_write_helper(const struct sip_message_t* msg, uint8_t** data, int bytes);
 
 /// @return 1-ack, 0-not ack
 int sip_message_isack(const struct sip_message_t* msg);

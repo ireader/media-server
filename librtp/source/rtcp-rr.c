@@ -22,7 +22,7 @@ void rtcp_rr_unpack(struct rtp_context *ctx, const rtcp_header_t *header, const 
 	receiver = rtp_member_fetch(ctx, msg.ssrc);
 	if(!receiver) return; // error
 
-	assert(receiver != ctx->self);
+	//assert(receiver != ctx->self);
 	assert(receiver->rtcp_sr.ssrc == msg.ssrc);
 	//assert(receiver->rtcp_rb.ssrc == msg.ssrc);
 	receiver->rtcp_clock = rtpclock(); // last received clock, for keep-alive

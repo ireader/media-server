@@ -113,24 +113,33 @@ int sip_header_uri(const char* s, const char* end, struct sip_uri_t* uri)
 // sip:user:password@host:port;uri-parameters?headers
 int sip_uri_write(const struct sip_uri_t* uri, char* data, const char* end)
 {
+	int n;
 	char* p;
 	if (!cstrvalid(&uri->scheme) || !cstrvalid(&uri->host))
 		return -1; // error
 
 	p = data;
-	if(p < end)
-		p += snprintf(p, end - p, "%.*s:%.*s", (int)uri->scheme.n, uri->scheme.p, (int)uri->host.n, uri->host.p);
+	if (p < end)
+	{
+		n = snprintf(p, end - p, "%.*s:%.*s", (int)uri->scheme.n, uri->scheme.p, (int)uri->host.n, uri->host.p);
+		if (n < 0) return n;
+		p += n;
+	}
 
 	if (sip_params_count(&uri->parameters) > 0)
 	{
-		*p++ = ';';
-		p += sip_params_write(&uri->parameters, p, end, ';');
+		if (p < end) *p++ = ';';
+		n = sip_params_write(&uri->parameters, p, end, ';');
+		if (n < 0) return n;
+		p += n;
 	}
 
 	if (sip_params_count(&uri->headers) > 0)
 	{
-		*p++ = '?';
-		p += sip_params_write(&uri->headers, p, end, '&');
+		if (p < end) *p++ = '?';
+		n = sip_params_write(&uri->headers, p, end, '&');
+		if (n < 0) return n;
+		p += n;
 	}
 
 	if (p < end) *p = '\0';

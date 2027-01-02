@@ -211,7 +211,7 @@ int sip_uas_transaction_invite_reply(struct sip_uas_transaction_t* t, int code, 
 	t->reply->u.s.reason.n = strlen(t->reply->u.s.reason.p);
 	t->reply->payload = data;
 	t->reply->size = bytes;
-	t->size = sip_message_write(t->reply, t->data, sizeof(t->data));
+	t->size = sip_message_write_helper(t->reply, &t->data, sizeof(t->mtu));
 	if (t->size < 1)
 		return -1;
 

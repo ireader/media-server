@@ -64,7 +64,11 @@ int sip_event_write(const struct sip_event_t* evt, char* data, const char* end)
 
 	p = data;
 	if (p < end)
-		p += snprintf(p, end - p, "%.*s", (int)evt->event.n, evt->event.p);
+	{
+		n = snprintf(p, end - p, "%.*s", (int)evt->event.n, evt->event.p);
+		if (n < 0) return n;
+		p += n;
+	}
 
 	if (sip_params_count(&evt->params) > 0)
 	{

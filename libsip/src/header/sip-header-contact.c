@@ -217,7 +217,9 @@ int sip_contact_write(const struct sip_contact_t* c, char* data, const char* end
 	if (cstrvalid(&c->nickname) && p < end)
 	{
 		quote = sip_nickname_check(&c->nickname) ? "" : "\"";
-		p += snprintf(p, end - p, "%s%.*s%s ", quote, (int)c->nickname.n, c->nickname.p, quote);
+		n = snprintf(p, end - p, "%s%.*s%s ", quote, (int)c->nickname.n, c->nickname.p, quote);
+		if (n < 0) return n;
+		p += n;
 	}
 
 	if (0 == cstrcmp(&c->uri.host, "*"))

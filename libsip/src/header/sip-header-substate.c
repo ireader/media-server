@@ -66,7 +66,11 @@ int sip_substate_write(const struct sip_substate_t* substate, char* data, const 
 
 	p = data;
 	if (p < end)
-		p += snprintf(p, end - p, "%.*s", (int)substate->state.n, substate->state.p);
+	{
+		n = snprintf(p, end - p, "%.*s", (int)substate->state.n, substate->state.p);
+		if (n < 0) return n;
+		p += n;
+	}
 
 	if (sip_params_count(&substate->params) > 0)
 	{

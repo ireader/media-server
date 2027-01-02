@@ -19,6 +19,7 @@ struct sip_uac_transaction_t* sip_uac_transaction_create(struct sip_agent_t* sip
 	LIST_INIT_HEAD(&t->link);
 	locker_create(&t->locker);
 	t->status = SIP_UAC_TRANSACTION_CALLING;
+	t->data = t->mtu;
 
 	// 17.1.1.1 Overview of INVITE Transaction (p125)
 	// For unreliable transports (such as UDP), the client transaction retransmits 
@@ -47,6 +48,12 @@ int sip_uac_transaction_release(struct sip_uac_transaction_t* t)
 	{
 		t->ondestroy(t->ondestroyparam);
 	}   
+
+	if (t->data != t->mtu && t->data)
+	{
+		free(t->data);
+		t->data = t->mtu;
+	}
 
 	sip_dialog_release(t->dialog);
 	assert(NULL == t->onhandle);
