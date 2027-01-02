@@ -671,7 +671,7 @@ individual_channel_stream(common_window, scale_flag)
 */
 static int mpeg4_aac_individual_channel_stream_parse(struct mpeg4_bits_t* bits, struct mpeg4_aac_t* aac, uint8_t common_window, uint8_t scale_flag)
 {
-	mpeg4_bits_read_uint8(&bits, 8); // global_gain
+	mpeg4_bits_read_uint8(bits, 8); // global_gain
 	if (!common_window && !scale_flag)
 	{
 		// ics_info()
@@ -679,14 +679,14 @@ static int mpeg4_aac_individual_channel_stream_parse(struct mpeg4_bits_t* bits, 
 
 	// section_data ();
 	// scale_factor_data ();
-	return mpeg4_bits_error(&bits);
+	return mpeg4_bits_error(bits);
 }
 
 static int mpeg4_aac_cpe_parse(struct mpeg4_bits_t* bits, struct mpeg4_aac_t* aac)
 {
 	uint8_t element_instance_tag, common_window;
-	element_instance_tag = mpeg4_bits_read_uint8(&bits, 4);
-	common_window = mpeg4_bits_read_uint8(&bits, 1);
+	element_instance_tag = mpeg4_bits_read_uint8(bits, 4);
+	common_window = mpeg4_bits_read_uint8(bits, 1);
 	if (common_window)
 	{
 		// ics
@@ -694,7 +694,7 @@ static int mpeg4_aac_cpe_parse(struct mpeg4_bits_t* bits, struct mpeg4_aac_t* aa
 
 	mpeg4_aac_individual_channel_stream_parse(bits, aac, common_window, 0);
 	mpeg4_aac_individual_channel_stream_parse(bits, aac, common_window, 0);
-	return mpeg4_bits_error(&bits);
+	return mpeg4_bits_error(bits);
 }
 
 int mpeg4_aac_raw_data_block_parse(const uint8_t* data, size_t bytes, struct mpeg4_aac_t* aac)
