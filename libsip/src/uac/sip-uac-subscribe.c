@@ -77,7 +77,7 @@ struct sip_uac_transaction_t* sip_uac_subscribe(struct sip_agent_t* sip, const c
 		|| 0 != sip_message_add_header(req, SIP_HEADER_EVENT, event)
 		|| 0 != sip_message_add_header_int(req, "Expires", expires))
 	{
-		sip_message_destroy(req);
+		sip_message_release(req);
 		return NULL;
 	}
 
@@ -102,7 +102,7 @@ struct sip_uac_transaction_t* sip_uac_resubscribe(struct sip_agent_t* sip, struc
 		|| 0 != sip_message_add_header(req, SIP_HEADER_EVENT, event)
 		|| 0 != sip_message_add_header_int(req, "Expires", expires))
 	{
-		sip_message_destroy(req);
+		sip_message_release(req);
 		return NULL;
 	}
 
@@ -128,7 +128,7 @@ struct sip_uac_transaction_t* sip_uac_notify(struct sip_agent_t* sip, struct sip
 		|| 0 != sip_message_add_header(req, SIP_HEADER_SUBSCRIBE_STATE, state))
 	{
 		--subscribe->dialog->local.id;
-		sip_message_destroy(req);
+		sip_message_release(req);
 		return NULL;
 	}
 
@@ -148,7 +148,7 @@ struct sip_uac_transaction_t* sip_uac_publish(struct sip_agent_t* sip, const cha
 	if (0 != sip_message_init(req, SIP_METHOD_PUBLISH, to, from, to)
 		|| 0 != sip_message_add_header(req, SIP_HEADER_EVENT, event))
 	{
-		sip_message_destroy(req);
+		sip_message_release(req);
 		return NULL;
 	}
 

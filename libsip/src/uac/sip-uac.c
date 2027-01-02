@@ -128,6 +128,57 @@ static struct sip_uac_transaction_t* sip_uac_find_transaction(struct list_head* 
 	return NULL;
 }
 
+int sip_uac_transaction_push(struct sip_uac_transaction_t* t, struct sip_message_t* reply)
+{
+	sip_event_queue_push(&t->q, reply);
+	return 0;
+}
+
+int sip_uac_transaction_process(struct sip_uac_transaction_t* t)
+{
+	int r;
+	struct sip_message_t* v;
+	if (0 != locker_trylock(&t->locker))
+		return 0; // working
+
+	r = 0;
+	for (v = sip_event_queue_pop(&t->q); 0 == r && v != NULL; v = sip_event_queue_pop(&t->q))
+	{
+		switch ((intptr_t)v)
+		{
+		case SIP_EVENT_QUEUE_TRYING:
+			break;
+
+		case SIP_EVENT_QUEUE_RETRANSMISSION:
+			break;
+
+		case SIP_EVENT_QUEUE_TERMINATED:
+			break;
+
+		case SIP_EVENT_QUEUE_INFLIGHT:
+			break;
+
+		default:
+			assert((intptr_t)v > SIP_EVENT_QUEUE_NUM);
+			if (v->mode == SIP_MESSAGE_REQUEST)
+			{
+				if (sip_message_isinvite(v))
+					r = sip_uac_transaction_invite_input(t, v);
+				else
+					r = sip_uac_transaction_noninvite_input(t, v);
+			}
+			else
+			{
+				assert(v->mode == SIP_MESSAGE_REPLY);
+			}
+			
+			sip_message_release(v);
+		}
+	}
+	locker_unlock(&t->locker);
+	return r;
+}
+
 int sip_uac_input(struct sip_agent_t* sip, struct sip_message_t* reply)
 {
 	int r;

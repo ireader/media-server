@@ -7,6 +7,7 @@
 #include "sip-dialog.h"
 #include "sip-message.h"
 #include "sip-transport.h"
+#include "../sip-internal.h"
 #include "sys/atomic.h"
 #include "sys/locker.h"
 #include "list.h"
@@ -43,6 +44,7 @@ struct sip_uas_transaction_t
 	void* timerg; // T1 --> (2*T1, T2) retransmission timer, same as Timer-A
 	void* timerh; // 64*T1, timeout, same as Timer-B
 	void* timerij; // Timer-I: T4, comfirmed -> terminated, Timer-J: 64*T1, completed -> terminated
+	struct sip_event_queue_t q;
 
 	struct sip_agent_t* agent;
     struct sip_dialog_t* dialog;

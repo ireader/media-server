@@ -63,8 +63,8 @@ static int sip_register(struct sip_agent_t* sip)
 	struct sip_message_t* req = req2sip(f1);
 	struct sip_message_t* reply = reply2sip(f2);
 	assert(0 == sip_agent_input(sip, req, sip));
-	sip_message_destroy(req);
-	sip_message_destroy(reply);
+	sip_message_release(req);
+	sip_message_release(reply);
 
 	return 0;
 }
@@ -137,11 +137,11 @@ static int sip_invite(struct sip_agent_t* sip)
 	assert(0 == sip_agent_input(sip, ack, sip));
 	assert(0 == sip_agent_input(sip, ack, sip));
 	
-	sip_message_destroy(req);
-	sip_message_destroy(reply100);
-	sip_message_destroy(reply180);
-	sip_message_destroy(reply200);
-	sip_message_destroy(ack);
+	sip_message_release(req);
+	sip_message_release(reply100);
+	sip_message_release(reply180);
+	sip_message_release(reply200);
+	sip_message_release(ack);
 
 	return 0;
 }
@@ -189,8 +189,8 @@ static int sip_bye(struct sip_agent_t* sip)
 	struct sip_message_t* req = req2sip(f13);
 	struct sip_message_t* reply = reply2sip(f14);
 	assert(0 == sip_agent_input(sip, req, sip));
-	sip_message_destroy(req);
-	sip_message_destroy(reply);
+	sip_message_release(req);
+	sip_message_release(reply);
 
 	return 0;
 }

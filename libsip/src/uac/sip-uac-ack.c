@@ -18,7 +18,7 @@ int sip_uac_ack_3456xx(struct sip_uac_transaction_t* t, const struct sip_message
 	r = dialog && cstrvalid(&dialog->remote.target.host) ? sip_message_init2(ack, SIP_METHOD_ACK, dialog) : sip_message_initack(ack, t->req);
 	if (0 != r)
 	{
-		sip_message_destroy(ack);
+		sip_message_release(ack);
 		return -1;
 	}
 
@@ -40,7 +40,7 @@ int sip_uac_ack_3456xx(struct sip_uac_transaction_t* t, const struct sip_message
 		r = sip_contact_write(&reply->to, contact, contact + sizeof(contact));
 		if (r < 0 || r >= sizeof(contact) - 1)
 		{
-			sip_message_destroy(ack);
+			sip_message_release(ack);
 			return -1;
 		}
 		r = sip_message_add_header(ack, "To", contact);
@@ -107,7 +107,7 @@ int sip_uac_ack_3456xx(struct sip_uac_transaction_t* t, const struct sip_message
 	assert(ack->u.c.uri.scheme.n == 3 && 0 == strncmp("sip", ack->u.c.uri.scheme.p, 3));
 	t->size = sip_message_write_helper(ack, &t->data, sizeof(t->mtu));
 	// destroy sip message
-	sip_message_destroy(ack);
+	sip_message_release(ack);
 
 	if (0 != r || t->size <= 0 /*|| t->size >= sizeof(t->mtu)*/ )
 		return 0 == r ? -1 : r; // E2BIG
@@ -131,7 +131,7 @@ int sip_uac_ack(struct sip_uac_transaction_t* invite, const void* data, int byte
 	r = sip_message_init2(ack, SIP_METHOD_ACK, invite->dialog);
 	if (0 != r)
 	{
-		sip_message_destroy(ack);
+		sip_message_release(ack);
 		return r;
 	}
 
@@ -181,7 +181,7 @@ int sip_uac_ack(struct sip_uac_transaction_t* invite, const void* data, int byte
 	if (invite->status != SIP_UAC_TRANSACTION_ACCEPTED_UNACK)
 	{
 		locker_unlock(&invite->locker);
-		sip_message_destroy(ack);
+		sip_message_release(ack);
 		assert(0);
 		return -1;
 	}
@@ -191,7 +191,7 @@ int sip_uac_ack(struct sip_uac_transaction_t* invite, const void* data, int byte
 	ack->size = bytes;
 	invite->size = sip_message_write_helper(ack, &invite->data, sizeof(invite->mtu));
 	// destroy sip message
-	sip_message_destroy(ack);
+	sip_message_release(ack);
 
 	if (0 != r || invite->size <= 0 /*|| invite->size >= sizeof(invite->mtu)*/ )
 	{
@@ -224,7 +224,7 @@ struct sip_uac_transaction_t* sip_uac_prack(struct sip_agent_t* sip, const struc
 		|| 0 != sip_message_add_header(req, SIP_HEADER_RACK, rack))
 	{
 		--dialog->local.id;
-		sip_message_destroy(req);
+		sip_message_release(req);
 		return NULL;
 	}
 
@@ -247,7 +247,7 @@ struct sip_uac_transaction_t* sip_uac_update(struct sip_agent_t* sip, struct sip
 	if (0 != sip_message_init2(req, SIP_METHOD_UPDATE, dialog))
 	{
 		--dialog->local.id;
-		sip_message_destroy(req);
+		sip_message_release(req);
 		return NULL;
 	}
 

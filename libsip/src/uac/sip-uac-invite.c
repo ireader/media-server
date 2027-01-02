@@ -11,7 +11,7 @@ struct sip_uac_transaction_t* sip_uac_invite(struct sip_agent_t* sip, const char
 	req = sip_message_create(SIP_MESSAGE_REQUEST);
 	if (0 != sip_message_init(req, SIP_METHOD_INVITE, to, name, to))
 	{
-		sip_message_destroy(req);
+		sip_message_release(req);
 		return NULL;
 	}
 
@@ -31,7 +31,7 @@ struct sip_uac_transaction_t* sip_uac_reinvite(struct sip_agent_t* sip, struct s
 	if (0 != sip_message_init2(req, SIP_METHOD_INVITE, dialog))
 	{
 		--dialog->local.id;
-		sip_message_destroy(req);
+		sip_message_release(req);
 		return NULL;
 	}
 

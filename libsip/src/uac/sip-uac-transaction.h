@@ -5,6 +5,7 @@
 #include "sip-timer.h"
 #include "sip-message.h"
 #include "sip-transport.h"
+#include "../sip-internal.h"
 #include "sys/atomic.h"
 #include "sys/locker.h"
 #include "list.h"
@@ -46,6 +47,7 @@ struct sip_uac_transaction_t
 	sip_timer_t timera; // retransmission timer(timer E)
 	sip_timer_t timerb; // timeout(timer F)
 	sip_timer_t timerd; // wait for all duplicate-reply(ack) message(timer K)
+	struct sip_event_queue_t q;
 
 	struct sip_agent_t* agent;
 	struct sip_dialog_t* dialog;

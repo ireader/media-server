@@ -17,7 +17,7 @@ struct sip_uac_transaction_t* sip_uac_register(struct sip_agent_t* sip, const ch
 	req = sip_message_create(SIP_MESSAGE_REQUEST);
 	if (0 != sip_message_init(req, SIP_METHOD_REGISTER, registrar ? registrar : name, name, name))
 	{
-		sip_message_destroy(req);
+		sip_message_release(req);
 		return NULL;
 	}
 

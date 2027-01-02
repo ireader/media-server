@@ -193,8 +193,8 @@ static int sip_test_register(struct sip_message_test_t* alice, struct sip_messag
     sip_message_add_header(alice->st->reply, "Expires", "7200");
     assert(0 == sip_uas_reply(alice->st.get(), 200, NULL, 0, alice) && 0 == strcmp(alice->buf, f2));
 	assert(0 == sip_agent_input(bob->sip, reply, bob));
-	//sip_message_destroy(req); // delete by uac transaction
-	sip_message_destroy(reply);
+	//sip_message_release(req); // delete by uac transaction
+	sip_message_release(reply);
 
 	return 0;
 }
@@ -307,12 +307,12 @@ static int sip_test_invite(struct sip_message_test_t* alice, struct sip_message_
 	assert(0 == sip_agent_input(bob->sip, ack, bob));
 	assert(0 == sip_agent_input(bob->sip, ack, bob));
 
-	//sip_message_destroy(req); // delete by uac transaction
-	sip_message_destroy(reply100);
-	sip_message_destroy(reply180);
-	sip_message_destroy(reply200);
-	sip_message_destroy(reply603);
-	sip_message_destroy(ack);
+	//sip_message_release(req); // delete by uac transaction
+	sip_message_release(reply100);
+	sip_message_release(reply180);
+	sip_message_release(reply200);
+	sip_message_release(reply603);
+	sip_message_release(ack);
 
 	return 0;
 }
@@ -371,8 +371,8 @@ static int sip_test_message(struct sip_message_test_t* alice, struct sip_message
 	assert(0 == sip_agent_input(alice->sip, req, alice));
     assert(0 == sip_uas_reply(alice->st.get(), 200, NULL, 0, alice));
 	assert(0 == sip_agent_input(bob->sip, reply, bob));
-	//sip_message_destroy(req); // delete by uac transaction
-	sip_message_destroy(reply);
+	//sip_message_release(req); // delete by uac transaction
+	sip_message_release(reply);
 
 	return 0;
 }
@@ -409,8 +409,8 @@ static int sip_test_dialog_message(struct sip_message_test_t* alice, struct sip_
     assert(0 == sip_agent_input(alice->sip, req, alice));
     assert(0 == sip_uas_reply(alice->st.get(), 200, NULL, 0, alice));
     assert(0 == sip_agent_input(bob->sip, reply, bob));
-    //sip_message_destroy(req); // delete by uac transaction
-    sip_message_destroy(reply);
+    //sip_message_release(req); // delete by uac transaction
+    sip_message_release(reply);
 
     return 0;
 }
@@ -555,12 +555,12 @@ static int sip_test_notify(struct sip_message_test_t* alice, struct sip_message_
     assert(0 == strcmp(bob->buf, f6));
     assert(0 == sip_agent_input(alice->sip, reply3, alice));
     
-	//sip_message_destroy(req); // delete by uac transaction
-    //sip_message_destroy(req2); // delete by uac transaction
-    //sip_message_destroy(req3); // delete by uac transaction
-	sip_message_destroy(reply);
-	sip_message_destroy(reply2);
-    sip_message_destroy(reply3);
+	//sip_message_release(req); // delete by uac transaction
+    //sip_message_release(req2); // delete by uac transaction
+    //sip_message_release(req3); // delete by uac transaction
+	sip_message_release(reply);
+	sip_message_release(reply2);
+    sip_message_release(reply3);
 
 	return 0;
 }
@@ -614,8 +614,8 @@ static int sip_test_bye(struct sip_message_test_t* alice, struct sip_message_tes
 	assert(0 == sip_agent_input(bob->sip, req, bob));
     assert(0 == sip_uas_reply(bob->st.get(), 200, NULL, 0, bob));
 	assert(0 == sip_agent_input(alice->sip, reply, alice));
-	//sip_message_destroy(req); // delete by uac transaction
-	sip_message_destroy(reply);
+	//sip_message_release(req); // delete by uac transaction
+	sip_message_release(reply);
 
 	return 0;
 }

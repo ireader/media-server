@@ -14,7 +14,7 @@ struct sip_uas_transaction_t* sip_uas_transaction_create(struct sip_agent_t* sip
 	t->reply = sip_message_create(SIP_MESSAGE_REPLY);
 	if (0 != sip_message_init3(t->reply, req, dialog))
 	{
-		sip_message_destroy(t->reply);
+		sip_message_release(t->reply);
 		free(t);
 		return NULL;
 	}
@@ -33,6 +33,7 @@ struct sip_uas_transaction_t* sip_uas_transaction_create(struct sip_agent_t* sip
 	// 17.1.2.1 Formal Description (p130)
 	// For unreliable transports, requests are retransmitted at an interval which starts at T1 and doubles until it hits T2.
 	t->t2 = sip_message_isinvite(req) ? (64 * T1) : T2;
+	sip_event_queue_init(&t->q);
 
 	// Life cycle: from create -> destroy
 	sip_uas_link_transaction(sip, t);
@@ -67,7 +68,7 @@ int sip_uas_transaction_release(struct sip_uas_transaction_t* t)
 
 	if (t->reply)
     {
-		sip_message_destroy(t->reply);
+		sip_message_release(t->reply);
         t->reply = NULL;
     }
 
@@ -77,6 +78,8 @@ int sip_uas_transaction_release(struct sip_uas_transaction_t* t)
         t->dialog = NULL;
     }
     
+	sip_event_queue_free(&t->q);
+
 	if (t->data != t->mtu && t->data)
 	{
 		free(t->data);

@@ -47,12 +47,11 @@ aligned(8) class AVCDecoderConfigurationRecord {
 static int _mpeg4_avc_decoder_configuration_record_load(const uint8_t* data, size_t bytes, struct mpeg4_avc_t* avc)
 {
     uint8_t i;
-	uint32_t j;
-	uint16_t len;
+	size_t j;
+	size_t len;
     uint8_t *p, *end;
 	
-	if (!data || !avc || bytes < 7) return -1;
-	if (1 != data[0]) return -1;
+	if (!data || !avc || bytes < 7 || 1 != data[0]) return -1;
 //	avc->version = data[0];
 	avc->profile = data[1];
 	avc->compatibility = data[2];
@@ -70,32 +69,30 @@ static int _mpeg4_avc_decoder_configuration_record_load(const uint8_t* data, siz
     end = avc->data + sizeof(avc->data);
 	for (i = 0; i < avc->nb_sps && j + 2 < bytes; ++i)
 	{
-		len = (data[j] << 8) | data[j + 1];
-		if (0 == len || j + 2 + len >= bytes || p + len > end)
+		len = (((size_t)data[j]) << 8) | data[j + 1];
+		if (len < 2 || j + 2 + len >= bytes || p + len > end)
 			return -1;
 
 		memcpy(p, data + j + 2, len);
         avc->sps[i].data = p;
-		avc->sps[i].bytes = len;
+		avc->sps[i].bytes = (uint16_t)len;
 		j += len + 2;
         p += len;
 	}
-	if (i < avc->nb_sps)
-		return -1;
 
-	if (j >= bytes || (unsigned int)data[j] > sizeof(avc->pps) / sizeof(avc->pps[0]))
+	if (i < avc->nb_sps || j >= bytes || (unsigned int)data[j] > sizeof(avc->pps) / sizeof(avc->pps[0]))
 		return -1;
 
 	avc->nb_pps = data[j++]; 
 	for (i = 0; i < avc->nb_pps && j + 2 < bytes; i++)
 	{
-		len = (data[j] << 8) | data[j + 1];
-        if (0 == len || j + 2 + len > bytes || p + len > end)
+		len = (((size_t)data[j]) << 8) | data[j + 1];
+        if (len < 2 || j + 2 + len > bytes || p + len > end)
             return -1;
 
 		memcpy(p, data + j + 2, len);
         avc->pps[i].data = p;
-		avc->pps[i].bytes = len;
+		avc->pps[i].bytes = (uint16_t)len;
 		j += len + 2;
         p += len;
 	}
@@ -103,7 +100,7 @@ static int _mpeg4_avc_decoder_configuration_record_load(const uint8_t* data, siz
 		return -1;
 
 	avc->off = (int)(p - avc->data);
-	return j;
+	return (int)j;
 }
 
 int mpeg4_avc_decoder_configuration_record_save(const struct mpeg4_avc_t* avc, uint8_t* data, size_t bytes)
@@ -175,29 +172,19 @@ int mpeg4_avc_from_nalu(const uint8_t* data, size_t bytes, struct mpeg4_avc_t* a
 {
 	int r;
 	r = h264_annexbtomp4(avc, data, bytes, NULL, 0, NULL, NULL);
-	return avc->nb_sps > 0 && avc->nb_pps > 0 ? bytes : r;
+	return avc->nb_sps > 0 && avc->nb_pps > 0 ? (int)bytes : r;
 }
 
 int mpeg4_avc_to_nalu(const struct mpeg4_avc_t* avc, uint8_t* data, size_t bytes)
 {
 	uint8_t i;
 	size_t k = 0;
-	size_t startcode;
 	uint8_t* h264 = data;
 
-	if (!avc || !data || avc->nb_sps > sizeof(avc->sps) / sizeof(avc->sps[0]))
-		return -1;
-
 	// sps
-	for (i = 0; i < avc->nb_sps; i++)
+	for (i = 0; i < avc->nb_sps && bytes >= k + avc->sps[i].bytes + 4; i++)
 	{
-		if (0 == avc->sps[i].bytes || !avc->sps[i].data)
-			return -1;
-		startcode = (avc->sps[i].bytes < 4 || !H264_STARTCODE(avc->sps[i].data)) ? 4 : 0;
-		if (bytes < k + avc->sps[i].bytes + startcode)
-			return -1;
-
-		if (startcode)
+		if (avc->sps[i].bytes < 4 || !H264_STARTCODE(avc->sps[i].data))
 		{
 			h264[k++] = 0;
 			h264[k++] = 0;
@@ -208,17 +195,12 @@ int mpeg4_avc_to_nalu(const struct mpeg4_avc_t* avc, uint8_t* data, size_t bytes
 
 		k += avc->sps[i].bytes;
 	}
+	if (i < avc->nb_sps) return -1; // check length
 
 	// pps
-	for (i = 0; i < avc->nb_pps; i++)
+	for (i = 0; i < avc->nb_pps && bytes >= k + avc->pps[i].bytes + 4; i++)
 	{
-		if (0 == avc->pps[i].bytes || !avc->pps[i].data)
-			return -1;
-		startcode = (avc->pps[i].bytes < 4 || !H264_STARTCODE(avc->pps[i].data)) ? 4 : 0;
-		if (bytes < k + avc->pps[i].bytes + startcode)
-			return -1;
-
-		if (startcode)
+		if (avc->pps[i].bytes < 4 || !H264_STARTCODE(avc->pps[i].data))
 		{
 			h264[k++] = 0;
 			h264[k++] = 0;
@@ -229,6 +211,7 @@ int mpeg4_avc_to_nalu(const struct mpeg4_avc_t* avc, uint8_t* data, size_t bytes
 
 		k += avc->pps[i].bytes;
 	}
+	if (i < avc->nb_pps) return -1; // check length
 
 	assert(k < 0x7FFF);
 	return (int)k;
@@ -244,9 +227,6 @@ int mpeg4_avc_codecs(const struct mpeg4_avc_t* avc, char* codecs, size_t bytes)
 int mpeg4_avc_decoder_configuration_record_load(const uint8_t* data, size_t bytes, struct mpeg4_avc_t* avc)
 {
 	int r;
-	if (!data || !avc)
-		return -1;
-
 	r = _mpeg4_avc_decoder_configuration_record_load(data, bytes, avc);
 	if (r > 0 && avc->nb_sps > 0 && avc->nb_pps > 0)
 		return r;

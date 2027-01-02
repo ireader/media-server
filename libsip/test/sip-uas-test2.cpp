@@ -175,7 +175,7 @@ static void sip_uas_loop(struct sip_uas_test_t *test)
         struct sip_message_t* msg = sip_message_create(parser==test->response? SIP_MESSAGE_REQUEST : SIP_MESSAGE_REPLY);
         assert(0 == sip_message_load(msg, parser));
         assert(0 == sip_agent_input(test->sip, msg, test));
-        sip_message_destroy(msg);
+        sip_message_release(msg);
         http_parser_clear(parser);
 	} while (1);
 }

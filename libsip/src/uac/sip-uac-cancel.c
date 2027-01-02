@@ -21,7 +21,7 @@ struct sip_uac_transaction_t* sip_uac_cancel(struct sip_agent_t* sip, struct sip
 	req = sip_message_create(SIP_MESSAGE_REQUEST);
 	if(0 != sip_message_initack(req, invite->req))
 	{
-		sip_message_destroy(req);
+		sip_message_release(req);
 		return NULL;
 	}
 

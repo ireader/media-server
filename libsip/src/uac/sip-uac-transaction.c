@@ -27,6 +27,7 @@ struct sip_uac_transaction_t* sip_uac_transaction_create(struct sip_agent_t* sip
 	// 17.1.2.1 Formal Description (p130)
 	// For unreliable transports, requests are retransmitted at an interval which starts at T1 and doubles until it hits T2.
 	t->t2 = sip_message_isinvite(req) ? (64 * T1) : T2;
+	sip_event_queue_init(&t->q);
 
 	atomic_increment32(&s_gc.uac);
 	return t;
@@ -57,7 +58,8 @@ int sip_uac_transaction_release(struct sip_uac_transaction_t* t)
 
 	sip_dialog_release(t->dialog);
 	assert(NULL == t->onhandle);
-	sip_message_destroy(t->req);
+	sip_message_release(t->req);
+	sip_event_queue_free(&t->q);
 	locker_destroy(&t->locker);
 	free(t);
 	atomic_decrement32(&s_gc.uac);

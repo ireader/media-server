@@ -166,8 +166,8 @@ static void sip_uac_message_register(struct sip_agent_t* sip, struct sip_transpo
 	assert(0 == sip_uac_send(t.get(), NULL, 0, udp, req));
 	assert(0 == sip_agent_input(sip, reply, NULL));
 
-	sip_message_destroy(req);
-	sip_message_destroy(reply);
+	sip_message_release(req);
+	sip_message_release(reply);
 }
 
 static void sip_uac_message_invite(struct sip_agent_t* sip, struct sip_transport_t* udp)
@@ -258,11 +258,11 @@ static void sip_uac_message_invite(struct sip_agent_t* sip, struct sip_transport
 	sip_agent_input(sip, reply100, NULL);
 	sip_agent_input(sip, reply200, NULL);
 
-	sip_message_destroy(req);
-	sip_message_destroy(reply100);
-	sip_message_destroy(reply180);
-	sip_message_destroy(reply200);
-	sip_message_destroy(ack);
+	sip_message_release(req);
+	sip_message_release(reply100);
+	sip_message_release(reply180);
+	sip_message_release(reply200);
+	sip_message_release(ack);
 }
 
 static void sip_uac_message_bye(struct sip_agent_t* sip, struct sip_transport_t* udp)
@@ -295,8 +295,8 @@ static void sip_uac_message_bye(struct sip_agent_t* sip, struct sip_transport_t*
 	sip_uac_send(t.get(), NULL, 0, udp, req);
 	sip_agent_input(sip, reply, NULL);
 
-	sip_message_destroy(req);
-	sip_message_destroy(reply);
+	sip_message_release(req);
+	sip_message_release(reply);
 }
 
 static void sip_uac_message_subscribe(struct sip_agent_t* sip, struct sip_transport_t* udp)
@@ -364,8 +364,8 @@ static void sip_uac_message_subscribe(struct sip_agent_t* sip, struct sip_transp
 	sip_uac_send(t.get(), "", 0, udp, req);
 	sip_agent_input(sip, reply200, NULL);
 	sip_agent_input(sip, reply200, NULL);
-	sip_message_destroy(req);
-	sip_message_destroy(reply200);
+	sip_message_release(req);
+	sip_message_release(reply200);
 
 	struct sip_message_t* req2 = req2sip(f3);
 	struct sip_message_t* reply2 = reply2sip(f4);
@@ -378,8 +378,8 @@ static void sip_uac_message_subscribe(struct sip_agent_t* sip, struct sip_transp
 	sip_uac_send(t2.get(), "", 0, udp, req2);
 	sip_agent_input(sip, reply2, NULL);
 	sip_agent_input(sip, reply2, NULL);
-	sip_message_destroy(req2);
-	sip_message_destroy(reply2);
+	sip_message_release(req2);
+	sip_message_release(reply2);
 }
 
 // 24 Examples (p213)

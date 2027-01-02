@@ -103,6 +103,7 @@ struct sip_message_t
 	int size; // payload size in byte
 
 	// internal use only
+	int32_t ref;
 	struct
 	{
 		char* ptr;
@@ -111,7 +112,8 @@ struct sip_message_t
 };
 
 struct sip_message_t* sip_message_create(int mode);
-int sip_message_destroy(struct sip_message_t* msg);
+int sip_message_addref(struct sip_message_t* msg);
+int sip_message_release(struct sip_message_t* msg);
 int sip_message_clone(struct sip_message_t* msg, const struct sip_message_t* clone);
 int sip_message_init(struct sip_message_t* msg, const char* method, const char* uri, const char* from, const char* to);
 int sip_message_init2(struct sip_message_t* msg, const char* method, const struct sip_dialog_t* dialog);

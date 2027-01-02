@@ -116,7 +116,7 @@ static void sip_uas_loop(struct sip_uas_test_t *test)
 			r = sip_message_load(request, test->parser);
 			sip_agent_set_rport(request, received, port);
 			assert(0 == sip_agent_input(test->sip, request, test));
-			sip_message_destroy(request);
+			sip_message_release(request);
 
 			http_parser_clear(test->parser);
 		}

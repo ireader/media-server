@@ -398,7 +398,7 @@ static int STDCALL InputThread(struct sip_tu_t* tu, int idx)
 		struct sip_message_t* msg = sip_message_create(response ? SIP_MESSAGE_REPLY : SIP_MESSAGE_REQUEST);
 		assert(0 == sip_message_load(msg, parser));
 		assert(0 == sip_agent_input(tu->sip, msg, tu));
-		sip_message_destroy(msg);
+		sip_message_release(msg);
 		
 		free(pkt.ptr);
 	}

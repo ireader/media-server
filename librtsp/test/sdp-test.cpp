@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <assert.h>
 
 static char s_sdp[64 * 1024];
 
@@ -63,9 +64,27 @@ a=recvonly";
 	sdp_destroy(sdp);
 }
 
+static void sdp_test5()
+{
+	const char* txt = "  ";
+	sdp_t* sdp = sdp_parse(txt, strlen(txt));
+	assert(!sdp);
+}
+
+static void sdp_test6()
+{
+	const char* txt = "v=0\n\
+c=IN\n\
+b=  ";
+	sdp_t* sdp = sdp_parse(txt, strlen(txt));
+	sdp_destroy(sdp);
+}
+
 void sdp_test()
 {
 	sdp_test2();
 	sdp_test3();
 	sdp_test4();
+	sdp_test5(); // GHSA-q629-v677-9428
+	sdp_test6();
 }

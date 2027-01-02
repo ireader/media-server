@@ -122,7 +122,7 @@ static void sip_uac_recv_reply(struct sip_uac_test_t *test)
 			struct sip_message_t* reply = sip_message_create(SIP_MESSAGE_REPLY);
 			r = sip_message_load(reply, test->parser);
 			assert(0 == sip_agent_input(test->sip, reply, NULL));
-			sip_message_destroy(reply);
+			sip_message_release(reply);
 
 			http_parser_clear(test->parser);
 			break;

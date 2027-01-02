@@ -11,6 +11,15 @@
 #include <string.h>
 #include <assert.h>
 
+enum {
+	SIP_EVENT_QUEUE_TRYING = 1,
+	SIP_EVENT_QUEUE_RETRANSMISSION,
+	SIP_EVENT_QUEUE_TERMINATED,
+	SIP_EVENT_QUEUE_INFLIGHT,
+
+	SIP_EVENT_QUEUE_NUM,
+};
+
 struct sip_gc_t
 {
 	int32_t uac; // uac transaction
@@ -47,6 +56,18 @@ static inline int sip_transport_isreliable2(const char* protocol)
 	c.n = strlen(protocol);
 	return sip_transport_isreliable(&c);
 }
+
+struct sip_event_queue_t
+{
+	locker_t locker;
+	struct sip_message_t* evts[SIP_EVENT_QUEUE_NUM];
+	int capacity, size, at;
+};
+
+void sip_event_queue_init(struct sip_event_queue_t* q);
+void sip_event_queue_free(struct sip_event_queue_t* q);
+int sip_event_queue_push(struct sip_event_queue_t* q, struct sip_message_t* msg);
+struct sip_message_t* sip_event_queue_pop(struct sip_event_queue_t* q);
 
 extern struct sip_gc_t s_gc;
 

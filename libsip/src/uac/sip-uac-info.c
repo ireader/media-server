@@ -16,7 +16,7 @@ struct sip_uac_transaction_t* sip_uac_dialog_custom(struct sip_agent_t* sip, con
     if(0 != sip_message_init2(req, method, dialog))
     {
         --dialog->local.id;
-        sip_message_destroy(req);
+        sip_message_release(req);
         return NULL;
     }
 

@@ -64,7 +64,7 @@ aligned(8) class ChannelLayout extends FullBox('chnl', version, flags=0) {
 int mov_read_chnl(struct mov_t* mov, const struct mov_box_t* box)
 {
 	uint8_t version, stream_structure, speaker_position;
-	uint8_t layout_channel_count, i;
+	uint16_t layout_channel_count, i;
 	struct mov_track_t* track = mov->track;
 	struct mov_sample_entry_t* entry = track->stsd.current;
 

@@ -38,6 +38,7 @@ struct sip_message_t* sip_message_create(int mode)
 		return NULL;
 
 	memset(msg, 0, sizeof(*msg));
+	msg->ref = 1;
 	msg->mode = mode;
 	msg->ptr.ptr = (char*)(msg + 1);
 	msg->ptr.end = msg->ptr.ptr + 2 * 1024;
@@ -55,7 +56,7 @@ struct sip_message_t* sip_message_create(int mode)
 	return msg;
 }
 
-int sip_message_destroy(struct sip_message_t* msg)
+static int sip_message_destroy(struct sip_message_t* msg)
 {
 	if (msg)
 	{
@@ -75,6 +76,26 @@ int sip_message_destroy(struct sip_message_t* msg)
 		atomic_decrement32(&s_gc.message);
 	}
 	return 0;
+}
+
+int sip_message_release(struct sip_message_t* msg)
+{
+	if (!msg || (intptr_t)msg < SIP_EVENT_QUEUE_NUM)
+		return -1;
+
+	assert(msg->ref > 0);
+	if (0 != atomic_decrement32(&msg->ref))
+		return 0;
+
+	return sip_message_destroy(msg);
+}
+
+int sip_message_addref(struct sip_message_t* msg)
+{
+	int r;
+	r = atomic_increment32(&msg->ref);
+	assert(r > 1);
+	return r;
 }
 
 int sip_message_clone(struct sip_message_t* msg, const struct sip_message_t* clone)
