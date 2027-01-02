@@ -51,8 +51,8 @@ static int _mpeg4_avc_decoder_configuration_record_load(const uint8_t* data, siz
 	uint16_t len;
     uint8_t *p, *end;
 	
-	if (bytes < 7) return -1;
-	assert(1 == data[0]);
+	if (!data || !avc || bytes < 7) return -1;
+	if (1 != data[0]) return -1;
 //	avc->version = data[0];
 	avc->profile = data[1];
 	avc->compatibility = data[2];
@@ -71,11 +71,8 @@ static int _mpeg4_avc_decoder_configuration_record_load(const uint8_t* data, siz
 	for (i = 0; i < avc->nb_sps && j + 2 < bytes; ++i)
 	{
 		len = (data[j] << 8) | data[j + 1];
-		if (j + 2 + len >= bytes || p + len > end)
-		{
-			assert(0);
+		if (0 == len || j + 2 + len >= bytes || p + len > end)
 			return -1;
-		}
 
 		memcpy(p, data + j + 2, len);
         avc->sps[i].data = p;
@@ -83,22 +80,18 @@ static int _mpeg4_avc_decoder_configuration_record_load(const uint8_t* data, siz
 		j += len + 2;
         p += len;
 	}
+	if (i < avc->nb_sps)
+		return -1;
 
 	if (j >= bytes || (unsigned int)data[j] > sizeof(avc->pps) / sizeof(avc->pps[0]))
-	{
-		assert(0);
 		return -1;
-	}
 
 	avc->nb_pps = data[j++]; 
 	for (i = 0; i < avc->nb_pps && j + 2 < bytes; i++)
 	{
 		len = (data[j] << 8) | data[j + 1];
-        if (j + 2 + len > bytes || p + len > end)
-        {
-            assert(0);
+        if (0 == len || j + 2 + len > bytes || p + len > end)
             return -1;
-        }
 
 		memcpy(p, data + j + 2, len);
         avc->pps[i].data = p;
@@ -106,6 +99,8 @@ static int _mpeg4_avc_decoder_configuration_record_load(const uint8_t* data, siz
 		j += len + 2;
         p += len;
 	}
+	if (i < avc->nb_pps)
+		return -1;
 
 	avc->off = (int)(p - avc->data);
 	return j;
@@ -187,12 +182,22 @@ int mpeg4_avc_to_nalu(const struct mpeg4_avc_t* avc, uint8_t* data, size_t bytes
 {
 	uint8_t i;
 	size_t k = 0;
+	size_t startcode;
 	uint8_t* h264 = data;
 
+	if (!avc || !data || avc->nb_sps > sizeof(avc->sps) / sizeof(avc->sps[0]))
+		return -1;
+
 	// sps
-	for (i = 0; i < avc->nb_sps && bytes >= k + avc->sps[i].bytes + 4; i++)
+	for (i = 0; i < avc->nb_sps; i++)
 	{
-		if (avc->sps[i].bytes < 4 || !H264_STARTCODE(avc->sps[i].data))
+		if (0 == avc->sps[i].bytes || !avc->sps[i].data)
+			return -1;
+		startcode = (avc->sps[i].bytes < 4 || !H264_STARTCODE(avc->sps[i].data)) ? 4 : 0;
+		if (bytes < k + avc->sps[i].bytes + startcode)
+			return -1;
+
+		if (startcode)
 		{
 			h264[k++] = 0;
 			h264[k++] = 0;
@@ -203,12 +208,17 @@ int mpeg4_avc_to_nalu(const struct mpeg4_avc_t* avc, uint8_t* data, size_t bytes
 
 		k += avc->sps[i].bytes;
 	}
-	if (i < avc->nb_sps) return -1; // check length
 
 	// pps
-	for (i = 0; i < avc->nb_pps && bytes >= k + avc->pps[i].bytes + 4; i++)
+	for (i = 0; i < avc->nb_pps; i++)
 	{
-		if (avc->pps[i].bytes < 4 || !H264_STARTCODE(avc->pps[i].data))
+		if (0 == avc->pps[i].bytes || !avc->pps[i].data)
+			return -1;
+		startcode = (avc->pps[i].bytes < 4 || !H264_STARTCODE(avc->pps[i].data)) ? 4 : 0;
+		if (bytes < k + avc->pps[i].bytes + startcode)
+			return -1;
+
+		if (startcode)
 		{
 			h264[k++] = 0;
 			h264[k++] = 0;
@@ -219,7 +229,6 @@ int mpeg4_avc_to_nalu(const struct mpeg4_avc_t* avc, uint8_t* data, size_t bytes
 
 		k += avc->pps[i].bytes;
 	}
-	if (i < avc->nb_pps) return -1; // check length
 
 	assert(k < 0x7FFF);
 	return (int)k;
@@ -235,6 +244,9 @@ int mpeg4_avc_codecs(const struct mpeg4_avc_t* avc, char* codecs, size_t bytes)
 int mpeg4_avc_decoder_configuration_record_load(const uint8_t* data, size_t bytes, struct mpeg4_avc_t* avc)
 {
 	int r;
+	if (!data || !avc)
+		return -1;
+
 	r = _mpeg4_avc_decoder_configuration_record_load(data, bytes, avc);
 	if (r > 0 && avc->nb_sps > 0 && avc->nb_pps > 0)
 		return r;
@@ -284,6 +296,38 @@ void mpeg4_avc_test(void)
 		memset(data, 0xCD, sizeof(data));
 		assert(-1 == mpeg4_avc_to_nalu(&avc, data, sizeof(nalu) - i));
 		assert(0xCD == data[sizeof(nalu) - i]);
+	}
+
+	// truncated sps/pps counts and zero-length sps/pps must be rejected
+	{
+		unsigned char truncated_pps[sizeof(src)];
+		unsigned char truncated_sps[sizeof(src)];
+		const unsigned char zero_sps[] = { 0x01,0x42,0xe0,0x1e,0xff,0xe1,0x00,0x00,0x01,0x00,0x04,0x28,0xce,0x3c,0x80 };
+		const unsigned char zero_pps[] = { 0x01,0x42,0xe0,0x1e,0xff,0xe1,0x00,0x04,0x67,0x42,0xe0,0x1e,0x01,0x00,0x00 };
+		struct mpeg4_avc_t bad;
+
+		memcpy(truncated_pps, src, sizeof(src));
+		truncated_pps[41] = 2; // declare 2 PPS entries, only 1 present
+		memset(&bad, 0, sizeof(bad));
+		assert(mpeg4_avc_decoder_configuration_record_load(truncated_pps, sizeof(truncated_pps), &bad) <= 0);
+
+		memcpy(truncated_sps, src, sizeof(src));
+		truncated_sps[5] = 0xe2; // declare 2 SPS entries, only 1 present
+		memset(&bad, 0, sizeof(bad));
+		assert(mpeg4_avc_decoder_configuration_record_load(truncated_sps, sizeof(truncated_sps), &bad) <= 0);
+
+		memset(&bad, 0, sizeof(bad));
+		assert(mpeg4_avc_decoder_configuration_record_load(zero_sps, sizeof(zero_sps), &bad) <= 0);
+
+		memset(&bad, 0, sizeof(bad));
+		assert(mpeg4_avc_decoder_configuration_record_load(zero_pps, sizeof(zero_pps), &bad) <= 0);
+
+		// zero-length / null entry passed directly to mpeg4_avc_to_nalu
+		bad = avc;
+		bad.nb_pps = 2;
+		bad.pps[1].data = NULL;
+		bad.pps[1].bytes = 0;
+		assert(-1 == mpeg4_avc_to_nalu(&bad, data, sizeof(data)));
 	}
 
 	mpeg4_annexbtomp4_test();
